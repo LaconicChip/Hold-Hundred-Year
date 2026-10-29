@@ -13,16 +13,11 @@ import org.springframework.stereotype.Service;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 弹幕服务（Phase 8.3，spec §7.3）：按行情板当前快照判定触发类别并随机抽一条文案。
@@ -47,16 +42,6 @@ public class DanmuService {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-    /** 同一类别两条之间的最少跳数（按票计）：封板能连钉 30 跳，不设冷却就是一屏"封死涨停"。 */
-    static final int SAME_CATEGORY_COOLDOWN_TICKS = 2;
-    /** 同一只票的两条之间的最少跳数：弹幕是背景氛围，不是机关枪。 */
-    static final int MIN_GAP_TICKS = 1;
-    /** 记住最近几条文案，重复的直接不推（同一句看两次，人机味就出来了）。 */
-    static final int RECENT_TEXT_MEMORY = 8;
-    /** 每只票保留的历史弹幕条数（内存态，够个股页翻一屏）。 */
-    static final int HISTORY_PER_STOCK = 80;
-    /** 大盘闲聊保留条数：每只票的股吧都带着它们。 */
-    static final int HISTORY_MARKET = 20;
     /** 每跳每只票"开口说话"的概率基准（冷门票）。 */
     static final double CHATTER_BASE_P = 0.38;
     /** 热门加成：涨跌幅越大说话的人越多（涨跌幅 8% 时拿满）。 */
@@ -79,19 +64,25 @@ public class DanmuService {
     static final int EVENT_TITLE_MAX = 14;
 
     private final ObjectProvider<PushService> pushProvider;
-    /**
-     * per-user × per-stock 发送节流（内存态，跨日靠跳序回零自动复位；重启后从头计也没坏处）。
-     *
-     * <p><b>按票计</b>是 2026-10-20 改的：原来节流是整个账户一把锁（任意两条隔 3 跳），
-     * 于是全市场一天只能出三十来条、24 只票一分每票 1~2 条——玩家反馈"弹幕太少了"。
-     * 真实的股吧是每只票各自有人说话，各有各的节奏，所以冷却也要按票算。
-     */
-    private final Map<Long, Map<Long, Throttle>> throttles = new ConcurrentHashMap<>();
-    /** per-user 弹幕历史（内存态）：个股页要能翻出"这只票最近在聊什么"。 */
-    private final Map<Long, UserDanmu> histories = new ConcurrentHashMap<>();
+    private final DanmuThrottle throttle;
+    private final DanmuHistory history;
 
-    public DanmuService(ObjectProvider<PushService> pushProvider) {
+    public DanmuService(ObjectProvider<PushService> pushProvider,
+                        DanmuThrottle throttle,
+                        DanmuHistory history) {
         this.pushProvider = pushProvider;
+        this.throttle = throttle;
+        this.history = history;
+    }
+
+    /** 冷却判定（委托 {@link DanmuThrottle}）：单测直接打这个口子验收节流规则。 */
+    boolean allow(long userId, int tick, DanmuLine line) {
+        return throttle.allow(userId, tick, line);
+    }
+
+    /** 该股近期弹幕（委托 {@link DanmuHistory}）：这只票专属 + 不点名的大盘闲聊。 */
+    public List<DanmuPost> recentFor(long userId, long stockId, int limit) {
+        return history.recentFor(userId, stockId, limit);
     }
 
     /** 一条弹幕：类别（冷却与前端分组）、文案、焦点股（0 = 大盘级，不点名某只票）。 */
@@ -216,22 +207,22 @@ public class DanmuService {
             // 每只票一条自己的随机流：24 只票共用一条流会让"谁在说话"绑在同一拍上，
             // 看上去是全场一起刷屏；分开之后各说各的，节奏才像真的。
             Random rng = WorldRandom.of(userId, "danmu" + tick + "." + stockId);
-            if (!dueForSpeech(userId, stockId, tick, chatterProbability(q), rng)) {
+            if (!throttle.dueForSpeech(userId, stockId, tick, chatterProbability(q), rng)) {
                 continue;
             }
             DanmuLine line = pickLineFor(q, rng);
-            if (!allow(userId, tick, line)) {
+            if (!throttle.allow(userId, tick, line)) {
                 continue;
             }
-            long seq = remember(userId, line, tick);
+            long seq = history.remember(userId, line, tick);
             push.pushDanmu(userId, payload(line, seq, tick));
         }
         // ② 一条不点名的大盘闲聊：每个股吧都看得见（指数涨跌、全场清淡这类）
         Random marketRng = WorldRandom.of(userId, "danmu" + tick + ".market");
         if (marketRng.nextDouble() < MARKET_LINE_P) {
             DanmuLine market = pickLine(userId, board, marketRng);
-            if (market != null && allow(userId, tick, market)) {
-                long seq = remember(userId, market, tick);
+            if (market != null && throttle.allow(userId, tick, market)) {
+                long seq = history.remember(userId, market, tick);
                 push.pushDanmu(userId, payload(market, seq, tick));
             }
         }
@@ -265,10 +256,10 @@ public class DanmuService {
         String text = pick(positive ? DanmuTexts.EVENT_GOOD : DanmuTexts.EVENT_BAD, rng)
                 .replace("{title}", title);
         DanmuLine line = new DanmuLine("事件", text, stockId);
-        if (!allow(userId, tick, line)) {
+        if (!throttle.allow(userId, tick, line)) {
             return;
         }
-        long seq = remember(userId, line, tick);
+        long seq = history.remember(userId, line, tick);
         push.pushDanmu(userId, payload(line, seq, tick));
     }
 
@@ -295,25 +286,6 @@ public class DanmuService {
      * 更像机关枪不像人。这里改成给每只票排一个随机的"下次发言跳号"，
      * 间隔在 1~几跳之间随机，连着来与隔很久来都会出现——节奏才是活的。
      */
-    private boolean dueForSpeech(long userId, long stockId, int tick, double p, Random rng) {
-        Throttle t = throttleOf(userId, stockId);
-        synchronized (t) {
-            if (tick < t.lastTick) {
-                // 跨日：跳序回零，一切重排
-                t.nextSpeechTick = -1;
-                t.byCategory.clear();
-                t.lastTick = tick - MIN_GAP_TICKS;
-            }
-            if (t.nextSpeechTick < 0 || tick >= t.nextSpeechTick) {
-                double mean = 1.0 / Math.max(0.05, p);
-                // 间隔服从指数分布：1 跳、2 跳、5 跳、9 跳都会出现（不是固定节奏）
-                int interval = (int) (-Math.log(1.0 - rng.nextDouble()) * mean);
-                t.nextSpeechTick = tick + Math.max(1, interval);
-                return true;
-            }
-            return false;
-        }
-    }
 
     /**
      * 一条<b>关于某只票</b>的弹幕：类别按这只票自己的状态选，文案走三级混抽。
@@ -352,45 +324,12 @@ public class DanmuService {
      * <p>历史是"个股页能翻出这只票最近在聊什么"的唯一来源——前端原来只有 30 条全局环形缓冲，
      * 24 只票一分，个股页几乎总是空的（玩家反馈"股吧弹幕不会正常显示"）。
      */
-    private long remember(long userId, DanmuLine line, int tick) {
-        UserDanmu history = histories.computeIfAbsent(userId, key -> new UserDanmu());
-        synchronized (history) {
-            long seq = ++history.seq;
-            DanmuPost post = new DanmuPost(seq, line.category(), line.text(), line.stockId(), tick);
-            if (line.stockId() > 0) {
-                Deque<DanmuPost> queue = history.byStock.computeIfAbsent(line.stockId(), key -> new ArrayDeque<>());
-                queue.addLast(post);
-                while (queue.size() > HISTORY_PER_STOCK) {
-                    queue.removeFirst();
-                }
-            } else {
-                history.market.addLast(post);
-                while (history.market.size() > HISTORY_MARKET) {
-                    history.market.removeFirst();
-                }
-            }
-            return seq;
-        }
-    }
 
     /**
      * 某只票的近期弹幕：这只票专属 + 不点名的大盘闲聊（按 seq 升序，最新在后）。
      *
      * <p>与前端 {@code forumPosts} 的过滤口径一致（"在说这只票的 + 不点名的大盘闲聊"）。
      */
-    public List<DanmuPost> recentFor(long userId, long stockId, int limit) {
-        UserDanmu history = histories.get(userId);
-        if (history == null) {
-            return List.of();
-        }
-        synchronized (history) {
-            List<DanmuPost> all = new ArrayList<>(history.byStock.getOrDefault(stockId, new ArrayDeque<>()));
-            all.addAll(history.market);
-            all.sort(Comparator.comparingLong(DanmuPost::seq));
-            int from = Math.max(0, all.size() - Math.max(1, limit));
-            return List.copyOf(all.subList(from, all.size()));
-        }
-    }
 
     /**
      * 冷却判定与记账（同一只票上同步，跨票互不影响）。
@@ -400,41 +339,6 @@ public class DanmuService {
      * <p>冷却按<b>票</b>算（2026-10-20）：每只票有自己的股吧、各有各的刷屏节奏。
      * 早年是整个账户一把锁（任意两条隔 3 跳），结果全市场一天只出三十来条。
      */
-    boolean allow(long userId, int tick, DanmuLine line) {
-        Throttle t = throttleOf(userId, line.stockId());
-        synchronized (t) {
-            if (tick < t.lastTick) {
-                // 跨日：跳序回零，冷却表整体作废，并把"上一条"推到本跳之前刚好满足最小间隔。
-                // 别用 Integer.MIN_VALUE 当"很久以前"：tick - MIN_VALUE 会溢出成负数，
-                // 结果第二天开盘第一跳反而永远被挡（这条是单测抓出来的）。
-                t.byCategory.clear();
-                t.lastTick = tick - MIN_GAP_TICKS;
-            }
-            Integer lastOfCategory = t.byCategory.get(line.category());
-            if (lastOfCategory != null && tick - lastOfCategory < SAME_CATEGORY_COOLDOWN_TICKS) {
-                return false;
-            }
-            if (tick - t.lastTick < MIN_GAP_TICKS) {
-                return false;
-            }
-            if (t.recent.contains(line.text())) {
-                return false;
-            }
-            t.byCategory.put(line.category(), tick);
-            t.lastTick = tick;
-            t.recent.addLast(line.text());
-            while (t.recent.size() > RECENT_TEXT_MEMORY) {
-                t.recent.removeFirst();
-            }
-            return true;
-        }
-    }
-
-    /** 取（并初始化）某个用户在某只票上的节流/排期状态。 */
-    private Throttle throttleOf(long userId, long stockId) {
-        return throttles.computeIfAbsent(userId, key -> new ConcurrentHashMap<>())
-                .computeIfAbsent(stockId, key -> new Throttle());
-    }
 
     /** 下发载荷：带上类别与焦点股，个股页的股吧才分得出"在说谁"。 */
     static String payload(DanmuLine line) {
@@ -453,23 +357,6 @@ public class DanmuService {
     }
 
     /** 单个用户的单只票的节流与排期状态。 */
-    private static final class Throttle {
-        private final Map<String, Integer> byCategory = new HashMap<>();
-        private final Deque<String> recent = new ArrayDeque<>();
-        private int lastTick = -MIN_GAP_TICKS;
-        /** 下一次发言的跳号（-1 = 未排期）：按随机间隔排期，节奏才不会"一轮一轮"。 */
-        private int nextSpeechTick = -1;
-    }
-
-    /** 单个用户的弹幕历史（内存态）：每股最近若干条 + 大盘闲聊若干条。 */
-    private static final class UserDanmu {
-        /** 本账户内自增序号（前端据此去重与排序）。 */
-        private long seq;
-        /** stockId → 该票的弹幕（焦点票专属）。 */
-        private final Map<Long, Deque<DanmuPost>> byStock = new HashMap<>();
-        /** 不点名的大盘闲聊：每只票的股吧都带着它们。 */
-        private final Deque<DanmuPost> market = new ArrayDeque<>();
-    }
 
     /**
      * 个股级触发的三级混抽：50% 该股专属 → 25% 所属板块 → 25% 全局类别池。
