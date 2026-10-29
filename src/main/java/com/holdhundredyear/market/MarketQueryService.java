@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.holdhundredyear.common.BizException;
 import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.game.constants.GameConstants;
-import com.holdhundredyear.game.constants.PreHistoryDefs;
+import com.holdhundredyear.game.content.MarketComments;
 import com.holdhundredyear.game.constants.StockDefs;
 import com.holdhundredyear.game.model.dto.DailySummaryDTO;
 import com.holdhundredyear.game.model.dto.EquityCurveDTO;
@@ -35,7 +35,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,56 +57,28 @@ public class MarketQueryService {
 
     /** 事件新闻来源（NPC/FUN/SYSTEM 均非新闻）。 */
     private static final Set<String> NEWS_SOURCES = Set.of("AUTHORITY", "MEDIA", "RUMOR", "INSIDER");
-
-    /** 玩梗评语：大幅跑赢（超额 >= 3 个百分点）。 */
-    private static final List<String> BIG_WIN_COMMENTS = List.of(
-            "今天你就是营业部最靓的仔，老王都开始找你要代码了。",
-            "跑赢大盘这么多，建议明天直接去财经频道坐镇。",
-            "这收益率，张大妈买菜都要先问问你买什么票。",
-            "账户红得发紫，晚上加个鸡腿不过分。",
-            "别人恐高你起飞，今天你就是风口本身。");
-
-    /** 玩梗评语：跑赢（0 <= 超额 < 3）。 */
-    private static final List<String> WIN_COMMENTS = List.of(
-            "小赚一点，落袋为安，稳字当头。",
-            "跑赢大盘，虽不高调，但足够体面。",
-            "今天账户的绿色只属于大盘，不属于你。",
-            "稳步向前，散户的自我修养就是慢慢变富。");
-
-    /** 玩梗评语：跑输（-3 < 超额 < 0）。 */
-    private static final List<String> LOSS_COMMENTS = List.of(
-            "小亏怡情，就当给市场交了学费。",
-            "跑输大盘不多，权当看了场付费直播。",
-            "绿了，但没全绿，下周还能抢救一下。",
-            "股神也有走神的一天，先捂住别慌。");
-
-    /** 玩梗评语：大幅跑输（超额 <= -3）。 */
-    private static final List<String> BIG_LOSS_COMMENTS = List.of(
-            "今天这根大阴线，建议裱起来留作纪念。",
-            "别人割肉你断腕，营业部今日最佳悲情主角。",
-            "账户绿得像韭菜地，你本人就是那茬韭菜。",
-            "关灯吃面，面里记得加个蛋，安抚一下自己。",
-            "跌得这么有排面，隔壁老王都忍不住来安慰你两句。");
-
     private final UserGameStateMapper userGameStateMapper;
     private final UserEraMapper userEraMapper;
     private final UserDailySnapshotMapper userDailySnapshotMapper;
     private final UserMessageMapper userMessageMapper;
     private final StockDailyBarMapper stockDailyBarMapper;
     private final QuoteBoardRegistry quoteBoardRegistry;
+    private final KlineAssembler klineAssembler;
 
     public MarketQueryService(UserGameStateMapper userGameStateMapper,
                               UserEraMapper userEraMapper,
                               UserDailySnapshotMapper userDailySnapshotMapper,
                               UserMessageMapper userMessageMapper,
                               StockDailyBarMapper stockDailyBarMapper,
-                              QuoteBoardRegistry quoteBoardRegistry) {
+                              QuoteBoardRegistry quoteBoardRegistry,
+                              KlineAssembler klineAssembler) {
         this.userGameStateMapper = userGameStateMapper;
         this.userEraMapper = userEraMapper;
         this.userDailySnapshotMapper = userDailySnapshotMapper;
         this.userMessageMapper = userMessageMapper;
         this.stockDailyBarMapper = stockDailyBarMapper;
         this.quoteBoardRegistry = quoteBoardRegistry;
+        this.klineAssembler = klineAssembler;
     }
 
     /**
@@ -364,11 +335,10 @@ public class MarketQueryService {
                 || MarketState.BANKRUPT.name().equals(marketState);
     }
 
+
     /**
-     * 个股日K序列（GET /api/stocks/{id}/kline，**前复权**口径见 {@link #forwardAdjusted}）：
-     * stock_daily_bar 按 game_day 升序、
-     * limit 截取最近 N 根（1..本局 totalDays + 开局前历史根数夹逼，历史在 game_day <= 0，
-     * 见 WorldSeeder#buildPreHistoryBars）。未知 stockId 抛 NOT_FOUND。
+     * 个股日K序列（GET /api/stocks/{id}/kline，前复权口径见 {@link KlineAssembler}）。
+     * 未知 stockId 抛 NOT_FOUND；取数与复权都在 {@link KlineAssembler} 里。
      */
     public List<KlinePointDTO> stockKline(long userId, long stockId, int limit) {
         UserGameState gs = requireGameState(userId);
@@ -377,67 +347,7 @@ public class MarketQueryService {
         } catch (IllegalArgumentException unknown) {
             throw new BizException(ErrorCode.NOT_FOUND);
         }
-        int capped = Math.max(1, Math.min(limit,
-                GameMode.of(gs.getGameMode()).totalDays() + PreHistoryDefs.BARS));
-        List<StockDailyBar> bars = stockDailyBarMapper.selectList(
-                new LambdaQueryWrapper<StockDailyBar>()
-                        .eq(StockDailyBar::getUserId, userId)
-                        .eq(StockDailyBar::getStockId, stockId)
-                        .orderByDesc(StockDailyBar::getGameDay)
-                        .last("LIMIT " + capped));
-        Collections.reverse(bars);
-        return forwardAdjusted(bars);
-    }
-
-    /**
-     * 日K复权（券商软件的"前复权"口径）：以最新一根收盘价为锚，沿 change_pct 往回链式还原
-     * 连续价格序列，再用「还原价 ÷ 原始收盘」作因子同乘该根的 open/high/low/close。
-     *
-     * <p>为什么不直接画库里的原始价：10转10 与现金分红只改写**除权日之后**的基准，之前那几根
-     * 存的是当日真实成交价（历史价不该被后来的公司行动改写，这也是 stock_daily_bar 里没有
-     * 复权列的原因）。直接画原始价会在除权日凭空跌掉一半，看上去是"腰斩"，而 tooltip 显示的
-     * 涨跌幅是按除权后基准算的真实日内涨跌（最多一个跌停）——同一个问题两个答案。
-     * change_pct 是收益率、天然对拆股免疫，所以它能当唯一的还原依据，不用改表、不用新数据。
-     *
-     * <p>边界：最新一根锚定原值（因子恒为 1，图右下角仍是玩家认得的当前价）；收盘价为 0 或
-     * 涨跌幅异常（1 + pct &lt;= 0）时该根因子退回 1，绝不拿异常值往前外推。价格 HALF_UP
-     * 保留 2 位，与落库口径一致；change_pct 原样透传（复权不改收益率）。
-     */
-    private static List<KlinePointDTO> forwardAdjusted(List<StockDailyBar> bars) {
-        int n = bars.size();
-        double[] factor = new double[n];
-        if (n > 0) {
-            factor[n - 1] = 1.0;
-            double adjusted = rawClose(bars.get(n - 1));
-            for (int i = n - 2; i >= 0; i--) {
-                double rawClose = rawClose(bars.get(i));
-                double base = 1.0 + rawChangePct(bars.get(i + 1));
-                adjusted = base > 0 ? adjusted / base : rawClose;
-                factor[i] = rawClose > 0 ? adjusted / rawClose : 1.0;
-            }
-        }
-        List<KlinePointDTO> points = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            StockDailyBar bar = bars.get(i);
-            double f = factor[i];
-            points.add(new KlinePointDTO(bar.getGameDay(),
-                    Quote.round2(bar.getOpen().doubleValue() * f),
-                    Quote.round2(bar.getHigh().doubleValue() * f),
-                    Quote.round2(bar.getLow().doubleValue() * f),
-                    Quote.round2(rawClose(bar) * f),
-                    rawChangePct(bar)));
-        }
-        return points;
-    }
-
-    /** 原始收盘（schema 非空，判空只是防御历史脏行）。 */
-    private static double rawClose(StockDailyBar bar) {
-        return bar.getClose() == null ? 0.0 : bar.getClose().doubleValue();
-    }
-
-    /** 当日涨跌幅（比率），缺失按 0 处理。 */
-    private static double rawChangePct(StockDailyBar bar) {
-        return bar.getChangePct() == null ? 0.0 : bar.getChangePct();
+        return klineAssembler.kline(userId, stockId, limit, GameMode.of(gs.getGameMode()));
     }
 
     /**
@@ -517,13 +427,13 @@ public class MarketQueryService {
     private String comment(long worldSeed, int day, double excessReturnPct) {
         List<String> pool;
         if (excessReturnPct >= 3.0) {
-            pool = BIG_WIN_COMMENTS;
+            pool = MarketComments.BIG_WIN;
         } else if (excessReturnPct >= 0.0) {
-            pool = WIN_COMMENTS;
+            pool = MarketComments.WIN;
         } else if (excessReturnPct > -3.0) {
-            pool = LOSS_COMMENTS;
+            pool = MarketComments.LOSS;
         } else {
-            pool = BIG_LOSS_COMMENTS;
+            pool = MarketComments.BIG_LOSS;
         }
         Random rng = WorldRandom.of(worldSeed, "comment" + day);
         return pool.get(rng.nextInt(pool.size()));
