@@ -276,16 +276,16 @@ class CorporateActionServiceTest {
     @Test
     void stHatAndHighTransferEventsDispatchCorporateActions() {
         // 接线测试不能靠运气等某个种子：骨架池是加权抽签，池子增删会让抽签序列整体换位
-        // （notes §7 记着这个代价）。所以按固定顺序扫 1..12 号种子、每个跑 600 跳，
+        // （notes §7 记着这个代价）。所以按固定顺序扫 1..30 号种子、每个跑 600 跳，
         // 取第一个真的掷出 fund-st-hat 的世界——扫法确定，不依赖"历史上某个号一定出"。
         long hatUser = 0L;
         UserMessage hatMessage = null;
-        for (long seed = 1; hatMessage == null && seed <= 12; seed++) {
+        for (long seed = 1; hatMessage == null && seed <= 30; seed++) {
             hatUser = seedInMarket(seed);
             advance(hatUser, 600);
             hatMessage = notificationTitled(hatUser, "ST 戴帽");
         }
-        assertNotNull(hatMessage, "no seed in 1..12 rolled fund-st-hat within 600 ticks: "
+        assertNotNull(hatMessage, "no seed in 1..30 rolled fund-st-hat within 600 ticks: "
                 + "the skeleton pool moved, widen the scan instead of deleting the wiring check");
         assertTrue(Boolean.TRUE.equals(stockState(hatUser, hatMessage.getStockId()).getIsSt()),
                 "the hatted stock must persist is_st=true");

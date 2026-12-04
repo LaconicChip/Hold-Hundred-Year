@@ -51,8 +51,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Transactional
 class EraSignalVisibilityTest {
 
-    private static final int RUNS = 3;
-    private static final long[] WORLD_SEEDS = {20261020L, 20261021L, 20261022L};
+    private static final int RUNS = 5;
+    private static final long[] WORLD_SEEDS = {20261020L, 20261021L, 20261022L, 20261023L, 20261024L};
 
     /** 牛市基调纪元（指数应向上）。 */
     private static final Set<Integer> BULL_ERAS = Set.of(2, 9);

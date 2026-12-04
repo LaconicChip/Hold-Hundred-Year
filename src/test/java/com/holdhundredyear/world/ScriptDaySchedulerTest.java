@@ -38,7 +38,8 @@ class ScriptDaySchedulerTest {
     private static final Set<ScriptType> SET_PIECES = Set.of(ScriptType.CIRCUIT_BREAKER,
             ScriptType.LIMIT_DOWN_ALL, ScriptType.RESCUE, ScriptType.LIMIT_UP_ALL,
             ScriptType.SANCTION, ScriptType.CRASH_WEEK,
-            ScriptType.HOT_STREAK, ScriptType.HALT_SWARM, ScriptType.HUN_DAO);
+            ScriptType.HOT_STREAK, ScriptType.HALT_SWARM, ScriptType.HUN_DAO,
+            ScriptType.AUTUMN_CRASH);
 
     /** 高 β 妖股池（与 ScriptDayScheduler 的口径一致，按 StockDefs 派生）。 */
     private static final Set<Long> HOT_POOL = StockDefs.ALL.stream()
@@ -52,9 +53,9 @@ class ScriptDaySchedulerTest {
     @Test
     void scriptTypeValuesAndDisplayNamesMatchSpecExactly() {
         String[] expectedNames = {"千股涨停", "千股跌停", "救市日", "熔断日", "制裁闪崩", "黑7月崩盘",
-                "妖股连板", "停牌潮", "一字断魂刀", "新股申购"};
+                "妖股连板", "停牌潮", "一字断魂刀", "新股申购", "十月收官崩"};
         ScriptType[] types = ScriptType.values();
-        assertEquals(10, types.length);
+        assertEquals(11, types.length);
         for (int i = 0; i < types.length; i++) {
             assertEquals(expectedNames[i], types[i].getName(), "display name of " + types[i]);
         }
@@ -69,6 +70,8 @@ class ScriptDaySchedulerTest {
         assertEquals("HUN_DAO", types[8].name());
         // 打新是机制不是名场面，留在最后：同一天既有名场面又有申购时，展示顺序不能变
         assertEquals("IPO", types[9].name());
+        // 收官崩固定落在最后一天，排在最末不会挤动任何既有类型的同日展示顺序
+        assertEquals("AUTUMN_CRASH", types[10].name());
     }
 
     /**
@@ -303,7 +306,7 @@ class ScriptDaySchedulerTest {
             }
             for (ScriptType type : List.of(ScriptType.CIRCUIT_BREAKER, ScriptType.LIMIT_DOWN_ALL,
                     ScriptType.RESCUE, ScriptType.LIMIT_UP_ALL, ScriptType.SANCTION,
-                    ScriptType.CRASH_WEEK, ScriptType.IPO)) {
+                    ScriptType.CRASH_WEEK, ScriptType.IPO, ScriptType.AUTUMN_CRASH)) {
                 assertTrue(ofType(days, type).size() >= 1,
                         "seed " + seed + " quick mode lost script type " + type);
             }
@@ -377,6 +380,31 @@ class ScriptDaySchedulerTest {
             List<ScriptDayInstance> first = scheduler.roll(seed, eraScheduler.roll(seed));
             List<ScriptDayInstance> second = scheduler.roll(seed, eraScheduler.roll(seed));
             assertEquals(first, second, "seed " + seed + " must roll identical script days");
+        }
+    }
+
+    /**
+     * 十月收官崩固定在最后一天，且只给开盘跳空区间（不给 sealRatio——它不封板），
+     * 两种模式都不许漏。现实里十月也是跌着收尾，但没有七月那么惨。
+     */
+    @Test
+    void autumnCrashAlwaysLandsOnTheFinalDayWithBoundedGaps() {
+        for (GameMode mode : GameMode.values()) {
+            for (long seed = 1; seed <= MAX_SEED; seed++) {
+                List<ScriptDayInstance> days = scheduler.roll(seed, eraScheduler.roll(seed, mode), mode);
+                List<ScriptDayInstance> autumn = ofType(days, ScriptType.AUTUMN_CRASH);
+                assertEquals(1, autumn.size(), "mode " + mode + " seed " + seed + " autumn crash count");
+                assertEquals(mode.totalDays(), autumn.get(0).gameDay(),
+                        "mode " + mode + " seed " + seed + " autumn crash must close the run");
+                JsonNode params = MAPPER.readTree(autumn.get(0).paramsJson());
+                assertTrue(params.has("gapMin") && params.has("gapMax"),
+                        "mode " + mode + " seed " + seed + " autumn crash needs gapMin/gapMax");
+                double gapMin = params.get("gapMin").asDouble();
+                double gapMax = params.get("gapMax").asDouble();
+                assertTrue(gapMin > 0 && gapMin <= gapMax && gapMax <= 0.05,
+                        "mode " + mode + " seed " + seed + " autumn gaps " + gapMin + ".." + gapMax
+                                + " must stay a mild open");
+            }
         }
     }
 

@@ -73,6 +73,22 @@ class EventSelector {
         return pool;
     }
 
+    /** 牛市前夜骨架：bull- 前缀，供第 1 天第一次事件掷骰强制抽取。 */
+    static List<EventSkeleton> bullPreludePool() {
+        return EventSkeletons.ALL.stream()
+                .filter(skeleton -> skeleton.code().startsWith("bull-"))
+                .toList();
+    }
+
+    /** 第 1 天首掷的牛市前夜骨架：纪元固定为 BULL_START，按骨架权重抽取。 */
+    static EventSkeleton pickBullPrelude(Random rng) {
+        List<EventSkeleton> pool = bullPreludePool();
+        if (pool.isEmpty()) {
+            throw new IllegalStateException("bull prelude pool is empty");
+        }
+        return pickSkeleton(pool, EnumSet.of(EraCode.BULL_START), rng);
+    }
+
     /** 权重轮盘选骨架：先按纪元过滤（骨架 eras 为空=全纪元可用；allowed 为可用纪元集合）。 */
     static EventSkeleton pickSkeleton(List<EventSkeleton> pool, Set<EraCode> allowed, Random rng) {
         List<EventSkeleton> filtered = new ArrayList<>();

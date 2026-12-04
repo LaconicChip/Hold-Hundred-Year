@@ -13,11 +13,15 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 事件骨架池（Phase 8.1，spec §8.1）：92 条骨架分三池——
- * 池① fund- 前缀 35 条个股公告/报道（STOCK），池② policy- 前缀 37 条宏观与板块政策
- * （MARKET 7 + SECTOR 30，其中 17 条是 2026-10 补的真实历史名场面），池③ rumor- 前缀 20 条
- * 持股偏置的传闻/内幕（RUMOR 15 + INSIDER 5）。池①②的 STOCK 骨架用 ANY_STOCK；池③全部 HOLDING_BIASED；
- * SECTOR/MARKET 骨架 target 填 ANY_STOCK（流程不使用）。
+ * 事件骨架池（Phase 8.1，spec §7.3）：184 条骨架分四组——
+ * fund- 个股公告/报道、policy- 宏观与板块政策、rumor- 持股偏置的传闻/内幕，
+ * 以及 2026-11-14 新增的 bull-/macro- 牛市前夜与全局大事件（8 + 6 条）。
+ * 当前 scope 分布：STOCK 105 / SECTOR 54 / MARKET 25。
+ * 个股骨架用 ANY_STOCK 或 HOLDING_BIASED；SECTOR/MARKET 骨架 target 填 ANY_STOCK（流程不使用）。
+ *
+ * <p>bull- 前缀的 8 条只在 BULL_START（部分兼 EUPHORIA/POST_CRASH/AI_BULL）出现；
+ * 每局第 1 天的第一次事件掷骰由 {@code EventFactory} 强制从该前缀里抽一条，
+ * 保证牛市启动先有一条像样的重大利好。
  *
  * <p>本文件只写"结构"：作用域、来源、纪元、权重、目标选择器、冲击模式、幅度区间。
  * 标题与正文（以及证实/辟谣的追报文案）全部在 <code>resources/content/event-copy.txt</code>
@@ -382,7 +386,76 @@ public final class EventSkeletons {
             sk("rumor-ipo-restart", Scope.MARKET, Source.MEDIA,
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.018, 0.036),
             sk("rumor-rating-cut", Scope.STOCK, Source.MEDIA,
-                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.07, -0.03)
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.07, -0.03),
+
+            // ================= 第三批增补（2026-11-14）：牛市前夜、个股与全局大事件 =================
+            // 牛市前夜 8 条只在 BULL_START（部分兼 EUPHORIA/POST_CRASH/AI_BULL）出现；
+            // 第 1 天第一次事件掷骰由 EventFactory 强制从 bull- 前缀里抽一条，
+            // 其余时候它们仍按权重参与正常抽取。
+            sk("bull-capital-market-reform", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.02, 0.04),
+            sk("bull-pension-inflow", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.018, 0.035),
+            sk("bull-hk-connect-expand", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
+            sk("bull-broker-merger-wave", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.09),
+            sk("bull-local-debt-swap", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.BULL_START, EraCode.POST_CRASH),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.015, 0.035),
+            sk("bull-consumption-boost", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.BULL_START, EraCode.REBALANCE),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
+            sk("bull-tech-fund-iii", Scope.SECTOR, Source.AUTHORITY,
+                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA, EraCode.AI_BULL),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.03, 0.08),
+            sk("bull-margin-record", Scope.MARKET, Source.MEDIA,
+                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.BUY_RUMOR, 0.015, 0.035),
+
+            // 个股：7 条正向 + 3 条风险，避免整批都往同一个方向推；每条权重 1，不抢老骨架的戏
+            sk("fund-buyback-cancel", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.07),
+            sk("fund-shareholder-return", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.02, 0.05),
+            sk("fund-capacity-delay", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.07, -0.03),
+            sk("fund-product-certification", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.08),
+            sk("fund-major-customer-win", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.03, 0.07),
+            sk("fund-split-withdraw", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.07, -0.03),
+            sk("fund-debt-restructure", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.10),
+            sk("fund-pledge-renew", Scope.STOCK, Source.AUTHORITY,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.06, -0.02),
+            sk("fund-order-backlog", Scope.STOCK, Source.MEDIA,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.02, 0.05),
+            sk("fund-short-squeeze", Scope.STOCK, Source.MEDIA,
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.SPIKE_FADE, 0.03, 0.08),
+
+            // 全局：按纪元落到该发生的时候，避免在牛市里砸科技、在股灾里放降息
+            sk("macro-fed-cut", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.BULL_START, EraCode.POST_CRASH, EraCode.BLUE_CHIP,
+                            EraCode.NEW_ENERGY, EraCode.AI_BULL, EraCode.REBALANCE),
+                    1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
+            sk("macro-rmb-depreciation", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.05, -0.02),
+            sk("macro-oil-spike", Scope.SECTOR, Source.AUTHORITY,
+                    Set.of(EraCode.TRADE_WAR, EraCode.BLACK_JULY, EraCode.REBALANCE),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.04, 0.09),
+            sk("macro-geopolitical-conflict", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.08, -0.04),
+            sk("macro-global-tech-selloff", Scope.SECTOR, Source.AUTHORITY,
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.10, -0.05),
+            sk("macro-delisting-rules", Scope.MARKET, Source.AUTHORITY,
+                    Set.of(EraCode.TRADE_WAR, EraCode.REBALANCE),
+                    2, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.06, -0.03)
     );
 
     private EventSkeletons() {

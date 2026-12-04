@@ -7,7 +7,7 @@
           <SvgIcon name="chart" class="title-ic" />
           大盘行情
         </h1>
-        <p class="page-desc">24 只个股 + 3 只 ETF 同屏博弈 · 点任意一行进入详情</p>
+        <p class="page-desc">点任意一行，看看它今天怎么走</p>
       </div>
       <span class="who muted">
         <SvgIcon name="user" class="who-ic" />

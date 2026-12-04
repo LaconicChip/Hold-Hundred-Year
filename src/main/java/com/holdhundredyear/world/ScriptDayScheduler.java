@@ -43,7 +43,8 @@ import java.util.Set;
  *       整个纪元，见 {@code GameMode#isCrashWindowFullEra()}）→ 按挑选顺序逐日掷 sealRatio；</li>
  *   <li>IPO：12 个候选名 Collections.shuffle 洗牌一次 → 逐年（年1/年2/年3）
  *       k = 2+nextInt(2) → k 次 pickDay 于年内（末段留出 IPO_LIFECYCLE_TAIL 天给 D+2/D+4）→ 按挑选顺序依次取名（不重复）并掷
- *       issuePrice = round2(5+25*nextDouble)。</li>
+ *       issuePrice = round2(5+25*nextDouble)；</li>
+ *   <li>十月收官崩（无随机）：收官日固定一行，params 给开盘跳空区间。</li>
  * </ol>
  * <p>每类剧本日的请求数都在掷骰后按窗口容量夹逼（千股跌停还要额外扣掉救市日及其次日），
  * pickDay 命中已用日期时的重掷循环同样由该 Random 驱动、天然确定，池子见底直接抛
@@ -226,6 +227,11 @@ public class ScriptDayScheduler {
                         params("ipoName", names.get(nameIdx++), "issuePrice", issuePrice)));
             }
         }
+
+        // 8. 十月收官崩：最后一天全市场温和低开（spec §4.4）。放在所有掷骰之后、且不消费随机数，
+        //    老种子的既有排期与随机流一字不变。现实里的十月是"跌着收尾"，但没有七月那么惨。
+        out.add(new ScriptDayInstance(gameMode.totalDays(), ScriptType.AUTUMN_CRASH,
+                params("gapMin", 0.015, "gapMax", 0.035)));
 
         out.sort(Comparator.comparingInt(ScriptDayInstance::gameDay)
                 .thenComparingInt(d -> d.type().ordinal()));

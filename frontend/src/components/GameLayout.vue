@@ -306,11 +306,12 @@ onUnmounted(() => {
   background: var(--hover);
   border-color: var(--line);
 }
-/* 激活态：品牌红填充 + 白字（规格 §12.1） */
+/* 激活态：纸色底 + 3px 品牌红左条；红色留给主操作、风险与未读 */
 .nav-item.active {
-  background: var(--brand);
-  color: var(--on-brand);
-  border-color: transparent;
+  background: var(--paper-deep);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: inset 3px 0 0 var(--brand);
 }
 .nav-ic {
   width: 1.25em;
@@ -328,8 +329,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--yellow);
-  color: var(--ink);
+  background: var(--brand);
+  color: var(--on-brand);
   border: var(--border-thin);
   border-radius: var(--radius-pill);
   font-family: var(--font-body);
@@ -459,13 +460,13 @@ onUnmounted(() => {
   }
   .nav-item:hover { transform: none; box-shadow: none; background: var(--hover); }
   /* 手机端 collapsed 恒为 true，单靠 .nav-item.active 会被 .shell.is-mini .nav-item
-     的透明底盖掉，白字落在米白底上就像整项消失；这里用同权重+后置规则把红底钉住 */
+     的透明底盖掉；这里用同权重+后置规则把纸色底和红条钉住 */
   .nav-item.active,
   .shell.is-mini .nav-item.active {
     transform: none;
-    box-shadow: none;
-    background: var(--brand);
-    color: var(--on-brand);
+    background: var(--paper-deep);
+    color: var(--ink);
+    box-shadow: inset 0 3px 0 var(--brand);
   }
   .nav-ic { width: 22px; height: 22px; }
   .nav-label { font-size: 12px; white-space: nowrap; }

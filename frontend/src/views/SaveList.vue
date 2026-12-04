@@ -331,17 +331,20 @@ function reportError(e) {
   text-align: left;
 }
 
+/* 存档架是一张主纸：每份存档只留 1px 行线，不再各自套描边卡 */
 .save-card {
-  border: var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
-  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: var(--sp-3) var(--sp-1);
   display: grid;
   gap: 8px;
-  transition: 0.1s;
+  transition: background 0.1s;
 }
-.save-card:hover { box-shadow: var(--shadow); }
+.save-card:last-child { border-bottom: 0; }
+.save-card:hover { background: var(--hover); }
 
 .save-top {
   display: flex;

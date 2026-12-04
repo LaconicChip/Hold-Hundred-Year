@@ -152,13 +152,14 @@ class EraSchedulerTest {
                 assertTrue(params.has("muMkt"), "seed " + seed + " era " + (i + 1) + " paramsJson misses muMkt");
                 assertTrue(params.has("sectorCoefs"), "seed " + seed + " era " + (i + 1) + " paramsJson misses sectorCoefs");
 
-                // 档案里的 mu/sector 是相对强度，落地统一乘 ERA_DRIFT_SCALE 标定（见 GameConstants），
+                // 档案里的 mu/sector 是相对强度，落地统一乘标定系数（见 GameConstants），
                 // 所以这里断言的是"缩放后的区间"，别改回原值：那等于把标定偷偷取消。
-                double scale = GameConstants.ERA_DRIFT_SCALE;
+                double muScale = GameConstants.ERA_DRIFT_SCALE;
+                double sectorScale = GameConstants.ERA_DRIFT_SCALE * GameConstants.SECTOR_COEF_SCALE;
                 double muMkt = params.get("muMkt").asDouble();
-                assertTrue(muMkt >= def.muMin() * scale && muMkt <= def.muMax() * scale,
+                assertTrue(muMkt >= def.muMin() * muScale && muMkt <= def.muMax() * muScale,
                         "seed " + seed + " era " + (i + 1) + " muMkt " + muMkt
-                                + " outside [" + def.muMin() * scale + "," + def.muMax() * scale + "]");
+                                + " outside [" + def.muMin() * muScale + "," + def.muMax() * muScale + "]");
 
                 JsonNode sectorCoefs = params.get("sectorCoefs");
                 Set<String> actualKeys = new HashSet<>();
@@ -169,10 +170,10 @@ class EraSchedulerTest {
                         "seed " + seed + " era " + (i + 1) + " sectorCoefs keys mismatch");
                 for (Map.Entry<String, EraDefs.SectorRange> e : def.sectorRanges().entrySet()) {
                     double coef = sectorCoefs.get(e.getKey()).asDouble();
-                    assertTrue(coef >= e.getValue().min() * scale && coef <= e.getValue().max() * scale,
+                    assertTrue(coef >= e.getValue().min() * sectorScale && coef <= e.getValue().max() * sectorScale,
                             "seed " + seed + " era " + (i + 1) + " sector " + e.getKey()
-                                    + " coef " + coef + " outside [" + e.getValue().min() * scale
-                                    + "," + e.getValue().max() * scale + "]");
+                                    + " coef " + coef + " outside [" + e.getValue().min() * sectorScale
+                                    + "," + e.getValue().max() * sectorScale + "]");
                 }
             }
         }

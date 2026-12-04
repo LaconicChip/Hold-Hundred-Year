@@ -37,7 +37,6 @@ public class EraScheduler {
      */
     private static final int CRASH_CHAIN_MIN_ERA_LEN = 4;
 
-
     public record EraInstance(int eraIndex, EraCode code, int startDay, int endDay,
                               double muMkt, Map<String, Double> sectorCoefs) {
 
@@ -106,10 +105,13 @@ public class EraScheduler {
             double muMkt = uniform(r, def.muMin(), def.muMax()) * GameConstants.ERA_DRIFT_SCALE;
             Map<String, Double> sectorCoefs = new LinkedHashMap<>();
             for (Map.Entry<String, EraDefs.SectorRange> e : def.sectorRanges().entrySet()) {
-                sectorCoefs.put(e.getKey(),
-                        uniform(r, e.getValue().min(), e.getValue().max()) * GameConstants.ERA_DRIFT_SCALE);
+                // 板块系数只负责相对强弱：额外乘 SECTOR_COEF_SCALE（1.35），保留"领涨/领跌"
+                // 的可见度；指数方向交给 muMkt，不再用 driftOffset 做等权中性化。
+                sectorCoefs.put(e.getKey(), uniform(r, e.getValue().min(), e.getValue().max())
+                        * GameConstants.ERA_DRIFT_SCALE * GameConstants.SECTOR_COEF_SCALE);
             }
-            eras.add(new EraInstance(def.eraIndex(), def.code(), spans[i][0], spans[i][1], muMkt, sectorCoefs));
+            eras.add(new EraInstance(def.eraIndex(), def.code(), spans[i][0], spans[i][1],
+                    muMkt, sectorCoefs));
         }
         return eras;
     }

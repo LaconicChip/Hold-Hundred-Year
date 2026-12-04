@@ -15,6 +15,7 @@ import com.holdhundredyear.market.mapper.GameEventMapper;
 import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.market.mapper.UserMessageMapper;
 import com.holdhundredyear.market.quote.QuoteBoard;
+import com.holdhundredyear.world.EraScheduler.EraInstance;
 import com.holdhundredyear.world.WorldSeeder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -68,6 +70,32 @@ class EventFactoryTest {
     private GameEventMapper gameEventMapper;
 
     // ---- 静态纯函数 ----
+
+    /**
+     * 全市场事件必须跟着纪元方向走：牛市里的利空、熊市里的利好只保留三成幅度，
+     * 顺方向的给满；中性纪元（灾后震荡/再平衡）不缩放，保持事件驱动。
+     */
+    @Test
+    void marketEventsFollowEraDirectionWhileNeutralErasKeepFullImpact() {
+        EraInstance bull = new EraInstance(1, EraCode.BULL_START, 1, 10, 0.0001, Map.of());
+        EraInstance bear = new EraInstance(7, EraCode.TRADE_WAR, 37, 48, -0.0002, Map.of());
+        EraInstance neutral = new EraInstance(4, EraCode.POST_CRASH, 19, 24, 0.000005, Map.of());
+
+        assertEquals(0.05, EventFactory.eraAlignedMarketMagnitude(0.05, bull), 1e-12,
+                "bull-era good news must keep full size");
+        assertEquals(-0.05 * EventFactory.ERA_OPPOSITE_EVENT_SCALE,
+                EventFactory.eraAlignedMarketMagnitude(-0.05, bull), 1e-12,
+                "bull-era bad news must be damped");
+        assertEquals(-0.08, EventFactory.eraAlignedMarketMagnitude(-0.08, bear), 1e-12,
+                "bear-era bad news must keep full size");
+        assertEquals(0.08 * EventFactory.ERA_OPPOSITE_EVENT_SCALE,
+                EventFactory.eraAlignedMarketMagnitude(0.08, bear), 1e-12,
+                "bear-era good news must be damped");
+        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, neutral), 1e-12,
+                "neutral eras must not scale market news");
+        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, null), 1e-12,
+                "missing era must leave the magnitude untouched");
+    }
 
     @Test
     void rollTruthMatchesConfiguredBands() {
@@ -178,6 +206,37 @@ class EventFactoryTest {
             assertTrue(board.getShocks().activeCount() > 0,
                     "a just-enqueued event shock must still be active");
         }
+    }
+
+    @Test
+    void firstEventOfDayOneIsBullPreludeAndSurvivesBoardReload() {
+        long userId = worldSeeder.seedUser("event_bull_prelude", "$2a$10$bcrypthash");
+        setWorldSeed(userId, 20261114L);
+        marketStateService.startDay(userId);
+
+        UserMessage first = null;
+        int ticks = 0;
+        while (first == null && ticks < 120) {
+            worldTickService.tickOne(userId);
+            handleBoundary(userId);
+            ticks++;
+            first = eventMessages(userId).stream().findFirst().orElse(null);
+        }
+        assertNotNull(first, "day one must roll an EVENT within 120 ticks");
+
+        GameEvent event = latestGameEvent(userId);
+        assertNotNull(event, "the first day-one EVENT must also write a game_event row");
+        assertEquals("BULL_PRELUDE", event.getScriptType(),
+                "the first day-one event must be the bull prelude");
+        assertEquals(first.getTitle(), event.getTitle(),
+                "bull prelude message and game_event must share the same title");
+
+        // 模拟刷新：行情板被 evict 后 nextRollAbsTick 回到默认 10，必须靠库里的
+        // BULL_PRELUDE 留痕阻止第二次触发。
+        quoteBoardRegistry.evict(userId);
+        advance(userId, 40);
+        assertEquals(1L, bullPreludeEventCount(userId),
+                "bull prelude must not replay after the board is reloaded");
     }
 
     @Test
@@ -292,6 +351,12 @@ class EventFactoryTest {
                 .eq(GameEvent::getUserId, userId)
                 .orderByDesc(GameEvent::getId));
         return events.isEmpty() ? null : events.get(0);
+    }
+
+    private long bullPreludeEventCount(long userId) {
+        return gameEventMapper.selectCount(new LambdaQueryWrapper<GameEvent>()
+                .eq(GameEvent::getUserId, userId)
+                .eq(GameEvent::getScriptType, "BULL_PRELUDE"));
     }
 
     private UserGameState gameState(long userId) {

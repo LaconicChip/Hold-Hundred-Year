@@ -1,6 +1,6 @@
 <template>
   <!-- NPC 头像：优先加载 AI 生成 PNG，缺图则按姓氏色块兜底 -->
-  <span class="npc-avatar" :style="avatarStyle">
+  <span class="npc-avatar" :class="{ 'is-pop': pop }" :style="avatarStyle">
     <img v-if="imgUrl" :src="imgUrl" :alt="npc" class="npc-img" />
     <span v-else class="npc-ch">{{ fallback.ch }}</span>
   </span>
@@ -12,10 +12,12 @@ import { computed } from 'vue'
 const props = defineProps({
   // NPC 代码（大小写均可）
   npc: { type: String, required: true },
-  size: { type: Number, default: 40 }
+  size: { type: Number, default: 40 },
+  // 新消息头像盖章式弹入；默认关闭，避免整页加载时所有头像一起跳
+  pop: { type: Boolean, default: false }
 })
 
-// 任务 12.6 才会生成 PNG；当前文件不存在则走兜底
+// 8 位 NPC 的 PNG 已补齐；未知 code 或未来新增角色仍走字母色块兜底
 const modules = import.meta.glob('../assets/img/*.png', { eager: true })
 
 const imgUrl = computed(() => {
@@ -73,6 +75,19 @@ const avatarStyle = computed(() => ({
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  transition: transform 0.12s ease-out;
+}
+.npc-avatar:hover { transform: translateY(-2px); }
+.npc-avatar.is-pop { animation: npc-pop 0.3s cubic-bezier(0.2, 0.8, 0.3, 1.2) both; }
+
+@keyframes npc-pop {
+  0% { transform: scale(0.72) rotate(-6deg); opacity: 0; }
+  70% { transform: scale(1.06) rotate(2deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .npc-avatar,
+  .npc-avatar.is-pop { animation: none; transition: none; }
 }
 .npc-img {
   width: 100%;

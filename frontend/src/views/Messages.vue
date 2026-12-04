@@ -57,7 +57,7 @@
           @click="handleMsgClick(m)"
         >
           <!-- 头像：NPC 用 NpcAvatar，其它来源单字色块 -->
-          <NpcAvatar v-if="isNpc(m)" :npc="npcCode(m)" :size="40" />
+          <NpcAvatar v-if="isNpc(m)" :npc="npcCode(m)" :size="40" :pop="!m.isRead" />
           <span
             v-else
             class="avatar"
@@ -300,7 +300,10 @@ onMounted(reload)
   align-items: center;
   gap: var(--sp-3);
   flex-wrap: wrap;
-  padding: var(--sp-3) var(--sp-4);
+  padding: 0 0 var(--sp-2);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 .chips {
   display: flex;
@@ -323,9 +326,9 @@ onMounted(reload)
 }
 .chip:hover { background: var(--hover); color: var(--ink); border-color: var(--ink-2); }
 .chip.on {
-  background: var(--brand);
-  color: var(--on-brand);
-  border-color: transparent;
+  background: var(--paper-deep);
+  color: var(--ink);
+  border-color: var(--line);
 }
 .unread-toggle {
   display: inline-flex;
@@ -344,8 +347,9 @@ onMounted(reload)
   transition: 0.08s;
 }
 .unread-toggle.on {
-  background: var(--yellow);
+  background: var(--paper-deep);
   color: var(--ink);
+  border-color: var(--line);
 }
 .unread-toggle input {
   width: 15px;

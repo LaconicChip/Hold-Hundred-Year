@@ -4,105 +4,85 @@
       <span class="trade-title">
         <SvgIcon name="banknote" class="trade-ic" />买卖委托
       </span>
-      <span class="trade-cash stat" :class="[priceCls(changePct), flashCls]">
-        <span class="lab">现价</span>
-        <b class="num val">{{ fmtPrice(price, digits) }}</b>
-      </span>
-      <span class="trade-cash stat">
-        <span class="lab">可用资金</span>
-        <b class="num val">{{ fmtMoney(balance) }}</b>
-      </span>
-      <span class="trade-cash stat">
-        <span class="lab">持仓成本</span>
-        <b class="num val">{{ holdingCost > 0 ? fmtMoney(holdingCost) : '—' }}</b>
-      </span>
-      <span class="trade-cash stat">
-        <span class="lab">持仓市值</span>
-        <b class="num val">{{ holdingValue > 0 ? fmtMoney(holdingValue) : '—' }}</b>
-      </span>
+      <dl class="trade-kv">
+        <dt>现价</dt>
+        <dd class="num" :class="[priceCls(changePct), flashCls]">{{ fmtPrice(price, digits) }}</dd>
+        <dt>可用资金</dt>
+        <dd class="num">{{ fmtMoney(balance) }}</dd>
+        <dt>持仓成本</dt>
+        <dd class="num">{{ holdingCost > 0 ? fmtMoney(holdingCost) : '—' }}</dd>
+        <dt>持仓市值</dt>
+        <dd class="num">{{ holdingValue > 0 ? fmtMoney(holdingValue) : '—' }}</dd>
+      </dl>
     </div>
 
-    <!-- 休市横幅（优先级最高，覆盖买/卖两条） -->
+    <!-- 休市横幅（优先级最高，覆盖买入/卖出） -->
     <div v-if="closedReason" class="trade-banner">
       <SvgIcon name="alert" class="banner-ic" />{{ closedReason }}
     </div>
 
-    <div class="trade-cols">
-      <!-- 买入列 -->
-      <div class="trade-col">
-        <div class="col-label buy-label">
+    <!-- 单张下单台：买/卖切换，数量、费用与主按钮只出现一份 -->
+    <div class="trade-ticket">
+      <div class="side-tabs">
+        <button
+          class="side-tab buy"
+          :class="{ on: side === 'buy' }"
+          @click="side = 'buy'"
+        >
           <SvgIcon name="plus" class="col-ic" />买入
-        </div>
-        <el-input-number
-          v-model="qty"
-          :min="0"
-          :step="100"
-          :controls="true"
-          size="large"
-          class="qty-input"
-          placeholder="输入股数"
-        />
-        <div class="quick-row">
-          <button class="quick" @click="setQty(100)">1手</button>
-          <button class="quick" @click="setQty(500)">5手</button>
-          <button class="quick" @click="setBuyHalf">半仓</button>
-          <button class="quick" @click="setBuyAll">全仓</button>
-        </div>
-        <!-- 买入费用预估（前端本地估算，与后端一致口径） -->
-        <dl class="kv fee">
-          <dt>预估金额</dt>
-          <dd>{{ fmtMoney(buyAmount) }}</dd>
-          <dt>预估佣金</dt>
-          <dd>{{ fmtMoney(buyCommission) }}</dd>
-          <dt class="fee-total">合计支出</dt>
-          <dd class="fee-total up">{{ fmtMoney(buyTotal) }}</dd>
-        </dl>
-        <button class="btn trade-btn buy" :disabled="buyDisabled" @click="submit('buy')">
-          买入
         </button>
-        <div v-if="buyReason" class="reason">{{ buyReason }}</div>
-      </div>
-
-      <!-- 卖出列 -->
-      <div class="trade-col">
-        <div class="col-label sell-label">
+        <button
+          class="side-tab sell"
+          :class="{ on: side === 'sell' }"
+          @click="side = 'sell'"
+        >
           <SvgIcon name="minus" class="col-ic" />卖出
-        </div>
-        <el-input-number
-          v-model="qty"
-          :min="0"
-          :step="100"
-          :controls="true"
-          size="large"
-          class="qty-input"
-          placeholder="输入股数"
-        />
-        <div class="quick-row">
-          <button class="quick" @click="setQty(100)">1手</button>
-          <button class="quick" @click="setQty(500)">5手</button>
-          <button class="quick" @click="setSellHalf">半仓</button>
-          <button class="quick" @click="setSellAll">全仓</button>
-        </div>
-        <!-- 卖出费用预估（前端本地估算，与后端一致口径） -->
-        <dl class="kv fee">
-          <dt>预估金额</dt>
-          <dd>{{ fmtMoney(sellAmount) }}</dd>
-          <dt>预估佣金</dt>
-          <dd>{{ fmtMoney(sellCommission) }}</dd>
-          <dt>预估印花税</dt>
-          <dd>{{ fmtMoney(sellTax) }}</dd>
-          <dt class="fee-total">预计到账</dt>
-          <dd class="fee-total down">{{ fmtMoney(sellTotal) }}</dd>
-        </dl>
-        <button class="btn trade-btn sell" :disabled="sellDisabled" @click="submit('sell')">
-          卖出
         </button>
-        <div v-if="sellReason" class="reason">{{ sellReason }}</div>
       </div>
-    </div>
 
-    <!-- 非整手拦截提示 -->
-    <div v-if="notWholeLot" class="lot-warn">委托数量须为 100 的整数倍</div>
+      <el-input-number
+        v-model="qty"
+        :min="0"
+        :step="100"
+        :controls="true"
+        size="large"
+        class="qty-input"
+        placeholder="输入股数"
+      />
+
+      <div class="quick-row">
+        <button class="quick" @click="setQty(100)">1手</button>
+        <button class="quick" @click="setQty(500)">5手</button>
+        <button v-if="side === 'buy'" class="quick" @click="setBuyHalf">半仓</button>
+        <button v-if="side === 'buy'" class="quick" @click="setBuyAll">全仓</button>
+        <button v-if="side === 'sell'" class="quick" @click="setSellHalf">半仓</button>
+        <button v-if="side === 'sell'" class="quick" @click="setSellAll">全仓</button>
+      </div>
+
+      <!-- 费用预估（前端本地估算，与后端一致口径） -->
+      <dl class="kv fee">
+        <dt>预估金额</dt>
+        <dd>{{ fmtMoney(activeAmount) }}</dd>
+        <dt>预估佣金</dt>
+        <dd>{{ fmtMoney(activeCommission) }}</dd>
+        <template v-if="side === 'sell'">
+          <dt>预估印花税</dt>
+          <dd>{{ fmtMoney(activeTax) }}</dd>
+          <dt class="fee-total">预计到账</dt>
+          <dd class="fee-total down">{{ fmtMoney(activeTotal) }}</dd>
+        </template>
+        <template v-else>
+          <dt class="fee-total">合计支出</dt>
+          <dd class="fee-total up">{{ fmtMoney(activeTotal) }}</dd>
+        </template>
+      </dl>
+
+      <button class="btn trade-btn" :class="side" :disabled="activeDisabled" @click="submit(side)">
+        {{ side === 'buy' ? '买入' : '卖出' }}
+      </button>
+      <div v-if="activeReason" class="reason">{{ activeReason }}</div>
+      <div v-if="notWholeLot" class="lot-warn">委托数量须为 100 的整数倍</div>
+    </div>
   </div>
 </template>
 
@@ -136,6 +116,7 @@ const quotes = useQuotesStore()
 const digits = computed(() => priceDigits(quotes.defOf(props.stockId)))
 
 const qty = ref(0)
+const side = ref('buy')
 const loading = ref(false)
 
 // 现价跳动闪烁：现价变化时背景闪一次红/绿（与行情表同款动效）
@@ -211,6 +192,14 @@ const sellCommission = computed(() => +commissionOf(sellAmount.value).toFixed(2)
 const sellTax = computed(() => +(sellAmount.value * 0.001).toFixed(2))
 const sellTotal = computed(() => +(sellAmount.value - sellCommission.value - sellTax.value).toFixed(2))
 
+// 单张下单台：当前买/卖方向的费用与禁用原因只算一份
+const activeAmount = computed(() => (side.value === 'buy' ? buyAmount.value : sellAmount.value))
+const activeCommission = computed(() => (side.value === 'buy' ? buyCommission.value : sellCommission.value))
+const activeTax = computed(() => (side.value === 'buy' ? 0 : sellTax.value))
+const activeTotal = computed(() => (side.value === 'buy' ? buyTotal.value : sellTotal.value))
+const activeDisabled = computed(() => (side.value === 'buy' ? buyDisabled.value : sellDisabled.value))
+const activeReason = computed(() => (side.value === 'buy' ? buyReason.value : sellReason.value))
+
 async function submit(side) {
   // 非整手前端拦截（理论上按钮已禁用，二次保险）
   if (!validQty.value) {
@@ -240,24 +229,31 @@ async function submit(side) {
 </script>
 
 <style scoped>
-.trade-card { padding: var(--sp-3) var(--sp-4) var(--sp-3); }
+.trade-card { padding: var(--sp-4); }
 .trade-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
+  flex-direction: column;
+  gap: var(--sp-2);
   margin-bottom: var(--sp-3);
 }
 .trade-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-fun);
-  font-size: var(--fs-xl);
+  font-family: var(--font-body);
+  font-size: var(--fs-lg);
+  font-weight: 800;
 }
 .trade-ic { width: 1em; height: 1em; color: var(--brand); }
-.trade-cash { flex-direction: row; align-items: baseline; gap: var(--sp-2); padding: 2px var(--sp-3); }
-.trade-cash .val { font-size: var(--fs-lg); }
+/* 资金口径用一条紧凑键值表，不再四个带框小卡 */
+.trade-kv {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.trade-kv dt { color: var(--ink-2); }
+.trade-kv dd { margin: 0; text-align: right; font-weight: 700; }
 
 /* 休市横幅 */
 .trade-banner {
@@ -275,36 +271,39 @@ async function submit(side) {
 }
 .banner-ic { width: 1.1em; height: 1.1em; color: var(--orange); }
 
-.trade-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-4);
-}
-.trade-col {
+/* 单张下单台：买卖切换后，数量、费用与主按钮只有一份 */
+.trade-ticket {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-3);
-  border: var(--border);
-  border-radius: var(--radius-md);
+}
+.side-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
   background: var(--card);
 }
-.col-label {
+.side-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-family: var(--font-fun);
-  font-size: var(--fs-lg);
-  border: var(--border);
-  border-radius: var(--radius-pill);
-  padding: 2px var(--sp-4);
-  box-shadow: var(--shadow-sm);
-  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-size: var(--fs-md);
+  font-weight: 800;
+  padding: 8px 0;
+  cursor: pointer;
+  transition: 0.08s;
 }
+.side-tab + .side-tab { border-left: 1.5px solid var(--ink); }
+.side-tab.buy.on { background: var(--up); color: var(--on-brand); }
+.side-tab.sell.on { background: var(--down); color: var(--on-brand); }
 .col-ic { width: 0.9em; height: 0.9em; }
-.buy-label { background: var(--up); color: var(--on-brand); }
-.sell-label { background: var(--down); color: var(--on-brand); }
 
 .qty-input { width: 100%; }
 .quick-row { display: flex; gap: 6px; }
@@ -335,7 +334,13 @@ async function submit(side) {
   color: var(--ink);
 }
 
-.trade-btn { width: 100%; justify-content: center; color: var(--on-brand); }
+.trade-btn {
+  width: 100%;
+  justify-content: center;
+  color: var(--on-brand);
+  font-size: var(--fs-lg);
+  padding: 10px 18px;
+}
 .trade-btn.buy { background: var(--up); }
 .trade-btn.sell { background: var(--down); }
 .trade-btn:disabled { color: var(--ink); }
@@ -371,22 +376,8 @@ async function submit(side) {
 }
 
 @media (max-width: 760px) {
-  .trade-cols { grid-template-columns: 1fr; }
-  /* 手机端：标题独占一行，四个资金小块两列；标签在上、数字在下，
-     否则「可用资金 83,194.96」会把卡片顶出 375px 视口 */
-  .trade-head {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-2);
-    align-items: stretch;
-  }
-  .trade-title { grid-column: 1 / -1; }
-  .trade-cash {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-    min-width: 0;
-  }
-  .trade-cash .val { font-size: var(--fs-base); }
+  .trade-head { gap: var(--sp-1); }
+  .trade-kv { font-size: var(--fs-xs); }
+  .trade-btn { font-size: var(--fs-md); }
 }
 </style>

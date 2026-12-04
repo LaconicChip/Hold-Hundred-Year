@@ -51,7 +51,7 @@
         </button>
         <button
           v-if="showStart"
-          class="btn btn-primary btn-sm"
+          class="btn btn-primary btn-action"
           :disabled="market.loading"
           @click="onStart"
         >
@@ -61,8 +61,9 @@
 
         <button
           v-if="showSkip"
-          class="btn btn-sm"
+          class="btn btn-sm skip-btn"
           :disabled="market.loading"
+          title="直接跳到今日收盘，不逐跳看盘"
           @click="onSkip"
         >
           <SvgIcon name="skip" />
@@ -71,7 +72,7 @@
 
         <button
           v-if="market.isEnded"
-          class="btn btn-primary btn-sm"
+          class="btn btn-primary btn-action"
           @click="onViewResult"
         >
           <SvgIcon name="cert" />
@@ -282,10 +283,10 @@ function onViewResult() {
 <style scoped>
 .statusbar {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: var(--sp-5);
-  padding: var(--sp-3) 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--sp-2) var(--sp-5);
+  padding: var(--sp-3) 0 var(--sp-2);
   background: transparent;
   border: 0;
   border-top: 2px solid var(--ink);
@@ -334,12 +335,12 @@ function onViewResult() {
 
 /* ---------- 中：百年指数 ---------- */
 .sb-index {
-  justify-self: center;
+  justify-self: end;
   min-width: 180px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
+  align-items: flex-end;
+  text-align: right;
 }
 .sb-index .lab {
   display: inline-flex;
@@ -370,16 +371,19 @@ function onViewResult() {
 
 /* ---------- 右：阶段 + 操作 ---------- */
 .sb-right {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--sp-4);
-  justify-content: flex-end;
+  justify-content: space-between;
   flex-wrap: wrap;
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--line);
 }
 .phase-block {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 2px;
 }
 .phase-tag {
@@ -410,6 +414,16 @@ function onViewResult() {
   align-items: center;
   gap: var(--sp-2);
 }
+/* 跳过是次级操作，但必须一眼看得见：纸底 + 墨线描边，不抢主按钮的红色 */
+.skip-btn {
+  background: var(--paper-warm);
+  border-color: var(--ink-2);
+  color: var(--ink);
+}
+.skip-btn:hover {
+  background: var(--hover);
+  border-color: var(--ink);
+}
 .bell-wrap {
   cursor: pointer;
   margin-left: var(--sp-1);
@@ -417,27 +431,26 @@ function onViewResult() {
 .bell-ic { width: 22px; height: 22px; }
 
 @media (max-width: 1100px) {
-  .statusbar { grid-template-columns: 1fr auto; }
-  .sb-index { justify-self: start; }
-  .sb-right { grid-column: 1 / -1; justify-content: space-between; }
+  .sb-index { min-width: 0; }
+  .sb-index .val { font-size: 30px; }
 }
 
 @media (max-width: 700px) {
   .statusbar {
-    grid-template-columns: 1fr auto;
-    grid-template-areas: "left index" "right right";
-    gap: 10px 12px;
-    padding: 8px 2px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    padding: 8px 0;
   }
-  .sb-left { grid-area: left; gap: var(--sp-2); }
-  .sb-index { grid-area: index; justify-self: end; align-items: flex-end; text-align: right; min-width: 0; }
+  .sb-left { gap: var(--sp-2); }
+  .sb-index { justify-self: end; align-items: flex-end; text-align: right; min-width: 0; }
   .sb-index .val { font-size: 28px; }
   .sb-left :deep(.tier) { display: none; }
   .day-block { border-right: 0; padding-right: 0; }
   .day-num { font-size: 26px; }
   .day-sub { font-size: 10px; }
-  .sb-right { grid-area: right; justify-content: space-between; }
+  .sb-right { gap: var(--sp-2); }
   .phase-block { align-items: flex-start; }
-  .ops { flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding-right: 6px; }
+  .ops { flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding-right: 0; }
+  .ops .btn-action { flex: 1 1 100%; justify-content: center; }
 }
 </style>

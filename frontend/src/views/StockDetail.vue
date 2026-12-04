@@ -51,55 +51,61 @@
       </div>
     </div>
 
-    <!-- 分时 / 日K / 股吧：股吧放在显眼的标签位，别再被买卖面板挤到首屏之外 -->
-    <div class="chart-tabs">
-      <div class="seg">
-        <button :class="{ on: tab === 'intraday' }" @click="tab = 'intraday'">分时</button>
-        <button :class="{ on: tab === 'kline' }" @click="switchToKline">日K</button>
-        <button :class="{ on: tab === 'forum' }" @click="tab = 'forum'">
-          股吧<span v-if="forumCount" class="tab-count">{{ forumCount }}</span>
-        </button>
+    <!-- 桌面两列：左图表与持仓，右粘性下单台；手机端下单台紧随图表 -->
+    <div class="detail-grid">
+      <div class="detail-main">
+        <!-- 分时 / 日K / 股吧：股吧放在显眼的标签位，别再被买卖面板挤到首屏之外 -->
+        <div class="chart-tabs">
+          <div class="seg">
+            <button :class="{ on: tab === 'intraday' }" @click="tab = 'intraday'">分时</button>
+            <button :class="{ on: tab === 'kline' }" @click="switchToKline">日K</button>
+            <button :class="{ on: tab === 'forum' }" @click="tab = 'forum'">
+              股吧<span v-if="forumCount" class="tab-count">{{ forumCount }}</span>
+            </button>
+          </div>
+        </div>
+
+        <StockChart
+          v-if="tab === 'intraday'"
+          :points="stockPoints"
+          :prev-close="dayPrevClose"
+          :limit-up="limitUpPrice"
+          :limit-down="limitDownPrice"
+          :closed="isClosed"
+          :danmu="forumPosts"
+          :trades="todayTrades"
+          :digits="digits"
+        />
+        <KlineChart v-else-if="tab === 'kline'" :kline="kline" :danmu="forumPosts" :trades="trades" :digits="digits" />
+        <StockForum v-else :stock-id="stock.id" :stock-name="stock.name" />
+
+        <!-- 成交点小条：弹幕飘过时可能盖住图上的 B/S，这里再给一份一眼能读的清单 -->
+        <div v-if="tab !== 'forum' && visibleTradeMarks.length" class="trade-marks card">
+          <span class="tm-title">成交点</span>
+          <span v-for="t in visibleTradeMarks" :key="t.id" class="tm-item">
+            <b class="tm-bs" :class="t.side === 'BUY' ? 'tm-b' : 'tm-s'">{{ t.side === 'BUY' ? 'B' : 'S' }}</b>
+            <span class="num">{{ fmtPrice(t.price, digits) }}</span>
+            <span class="tm-shares">×{{ t.shares }}</span>
+          </span>
+        </div>
       </div>
+
+      <aside class="detail-side">
+        <StockTradePanel
+          :stock-id="stock.id"
+          :price="quote.current"
+          :change-pct="quote.changePct"
+          :is-open="market.isOpen"
+          :balance="balance"
+          :holding-shares="position ? position.availableShares : 0"
+          :holding-cost="position ? position.costPrice : 0"
+          :holding-value="position ? position.marketValue : 0"
+          :limit-up="limitUpPrice"
+          :limit-down="limitDownPrice"
+          @traded="onTraded"
+        />
+      </aside>
     </div>
-
-    <StockChart
-      v-if="tab === 'intraday'"
-      :points="stockPoints"
-      :prev-close="dayPrevClose"
-      :limit-up="limitUpPrice"
-      :limit-down="limitDownPrice"
-      :closed="isClosed"
-      :danmu="forumPosts"
-      :trades="todayTrades"
-      :digits="digits"
-    />
-    <KlineChart v-else-if="tab === 'kline'" :kline="kline" :danmu="forumPosts" :trades="trades" :digits="digits" />
-    <StockForum v-else :stock-id="stock.id" :stock-name="stock.name" />
-
-    <!-- 成交点小条：弹幕飘过时可能盖住图上的 B/S，这里再给一份一眼能读的清单 -->
-    <div v-if="tab !== 'forum' && visibleTradeMarks.length" class="trade-marks card">
-      <span class="tm-title">成交点</span>
-      <span v-for="t in visibleTradeMarks" :key="t.id" class="tm-item">
-        <b class="tm-bs" :class="t.side === 'BUY' ? 'tm-b' : 'tm-s'">{{ t.side === 'BUY' ? 'B' : 'S' }}</b>
-        <span class="num">{{ fmtPrice(t.price, digits) }}</span>
-        <span class="tm-shares">×{{ t.shares }}</span>
-      </span>
-    </div>
-
-    <!-- 买卖面板卡片 -->
-    <StockTradePanel
-      :stock-id="stock.id"
-      :price="quote.current"
-      :change-pct="quote.changePct"
-      :is-open="market.isOpen"
-      :balance="balance"
-      :holding-shares="position ? position.availableShares : 0"
-      :holding-cost="position ? position.costPrice : 0"
-      :holding-value="position ? position.marketValue : 0"
-      :limit-up="limitUpPrice"
-      :limit-down="limitDownPrice"
-      @traded="onTraded"
-    />
 
     <!-- 我的持仓卡片 -->
     <div class="pos-card card">
@@ -376,6 +382,29 @@ watch(stockId, async () => {
   gap: var(--sp-4);
 }
 
+/* 图表与下单台：桌面右栏粘性，手机端单列且下单台紧随图表 */
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: var(--sp-4);
+  align-items: start;
+}
+.detail-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.detail-side {
+  position: sticky;
+  top: var(--sp-6);
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .detail-side { position: static; }
+}
+
 /* ---------- 页头 ---------- */
 .page-head {
   display: flex;
@@ -504,8 +533,9 @@ watch(stockId, async () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-fun);
-  font-size: var(--fs-xl);
+  font-family: var(--font-body);
+  font-size: var(--fs-lg);
+  font-weight: 800;
 }
 .pos-ic { width: 1em; height: 1em; color: var(--brand); }
 .pos-empty { padding: var(--sp-6) var(--sp-4); }

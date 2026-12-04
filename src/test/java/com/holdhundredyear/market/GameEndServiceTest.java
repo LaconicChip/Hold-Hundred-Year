@@ -166,6 +166,7 @@ class GameEndServiceTest {
         assertEquals(5, result.getEndDay());
         assertEquals(21.0, result.getTotalReturnPct(), 0.0001, "(121000 - 100000) / 100000");
         assertEquals(6.0, result.getIndexGainPct(), 0.0001, "(1060 - 1000) / 1000");
+        assertEquals(15.0, result.getExcessReturnPct(), 0.0001, "21% total return beats the 6% index by 15pp");
         assertEquals("MASTER", result.getFinalTier());
         assertEquals("牛散", result.getFinalTierName(), "tier name must map through SettlementService.tierNameOf");
         assertEquals("20260904", result.getWorldSeed(), "seed must come from the terminal game state, as a precision-safe string");
@@ -207,6 +208,7 @@ class GameEndServiceTest {
         assertEquals(1, result.getEndDay());
         assertEquals(-99.0, result.getTotalReturnPct(), 0.0001, "(1000 - 100000) / 100000");
         assertEquals(0.0, result.getIndexGainPct(), 0.0001, "index stayed at 1000");
+        assertEquals(-99.0, result.getExcessReturnPct(), 0.0001, "a bankrupt player must lag the flat index");
         assertEquals("RETAIL", result.getFinalTier());
         assertEquals("散户", result.getFinalTierName());
         assertTrue(result.getLiquidations().isEmpty(), "no liquidation records were written");
@@ -237,6 +239,7 @@ class GameEndServiceTest {
         assertEquals(4, result.getEndDay(), "the day the margin blew up stays the reported end day");
         assertEquals(-98.0, result.getTotalReturnPct(), 0.0001, "read from the last settled day: (2000 - 100000) / 100000");
         assertEquals(-2.0, result.getIndexGainPct(), 0.0001, "index 980 against the 1000 base");
+        assertEquals(-96.0, result.getExcessReturnPct(), 0.0001, "total return minus index return");
         assertEquals(2, result.getCurve().size(), "day 0 plus day 3 only, day 4 never settled");
         assertEquals(1, result.getRankings().size());
         assertEquals(2000.0, result.getRankings().get(0).getAsset(), 0.0001);

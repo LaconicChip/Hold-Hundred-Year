@@ -33,7 +33,7 @@ class EventSkeletonsTest {
     @Test
     void poolHoldsEverySkeletonAndStaysAboveTheSpecFloor() {
         assertTrue(EventSkeletons.ALL.size() >= 70, "pool must hold at least 70 skeletons");
-        assertEquals(160, EventSkeletons.ALL.size(), "pool must hold exactly 160 skeletons");
+        assertEquals(184, EventSkeletons.ALL.size(), "pool must hold exactly 184 skeletons");
     }
 
     @Test
@@ -154,6 +154,29 @@ class EventSkeletonsTest {
                         "CHAIN skeleton must be all-negative: " + skeleton.code());
             }
         }
+    }
+
+    @Test
+    void bullPreludeSkeletonsCoverTheOpeningCatalysts() {
+        List<EventSkeleton> bullPrelude = EventSkeletons.ALL.stream()
+                .filter(s -> s.code().startsWith("bull-"))
+                .toList();
+        assertEquals(8, bullPrelude.size(), "bull prelude pool must hold exactly 8 skeletons");
+        for (EventSkeleton skeleton : bullPrelude) {
+            assertTrue(skeleton.eras().contains(EraCode.BULL_START),
+                    "bull prelude must be usable in BULL_START: " + skeleton.code());
+            assertTrue(skeleton.impactRange()[0] > 0 && skeleton.impactRange()[1] > 0,
+                    "bull prelude must be positive: " + skeleton.code());
+            assertTrue(skeleton.scope() == EventSkeleton.Scope.MARKET
+                            || skeleton.scope() == EventSkeleton.Scope.SECTOR,
+                    "bull prelude must be MARKET or SECTOR: " + skeleton.code());
+        }
+        assertEquals(6, bullPrelude.stream()
+                .filter(s -> s.scope() == EventSkeleton.Scope.MARKET).count(),
+                "bull prelude must carry six market-wide catalysts");
+        assertEquals(2, bullPrelude.stream()
+                .filter(s -> s.scope() == EventSkeleton.Scope.SECTOR).count(),
+                "bull prelude must carry two sector catalysts");
     }
 
     @Test

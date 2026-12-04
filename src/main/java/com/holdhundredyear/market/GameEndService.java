@@ -166,9 +166,13 @@ public class GameEndService {
         result.setEnding(state.name());
         result.setEndReason(gs.getEndReason());
         result.setEndDay(gs.getEndDay());
-        result.setTotalReturnPct((finalSnapshot.getNetAsset().doubleValue()
-                / GameConstants.INITIAL_BALANCE - 1) * 100);
-        result.setIndexGainPct((finalSnapshot.getIndexValue() / GameConstants.INITIAL_INDEX - 1) * 100);
+        double totalReturnPct = (finalSnapshot.getNetAsset().doubleValue()
+                / GameConstants.INITIAL_BALANCE - 1) * 100;
+        double indexGainPct = (finalSnapshot.getIndexValue() / GameConstants.INITIAL_INDEX - 1) * 100;
+        result.setTotalReturnPct(totalReturnPct);
+        result.setIndexGainPct(indexGainPct);
+        // 终局胜负看相对百年指数的超额，而不是绝对收益：指数整体偏牛时，跑平指数不算赢。
+        result.setExcessReturnPct(totalReturnPct - indexGainPct);
         result.setFinalTier(gs.getTier());
         result.setFinalTierName(SettlementService.tierNameOf(gs.getTier()));
         result.setWorldSeed(String.valueOf(gs.getWorldSeed()));

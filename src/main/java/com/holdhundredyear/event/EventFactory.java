@@ -17,7 +17,9 @@ import com.holdhundredyear.market.mapper.GameEventMapper;
 import com.holdhundredyear.market.mapper.UserMessageMapper;
 import com.holdhundredyear.market.quote.QuoteBoard;
 import com.holdhundredyear.trade.CorporateActionService;
+import com.holdhundredyear.world.EraScheduler;
 import com.holdhundredyear.world.WorldRandom;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.stereotype.Service;
 
@@ -57,6 +59,34 @@ public class EventFactory {
 
     /** 事件出现闸：掷骰通过率（8.5 主力剧本接管此落空分支，8.1 不处理）。 */
     private static final double EVENT_GATE = 0.65;
+
+    /** 第 1 天第一次事件固定为牛市前夜；script_type 落库用于刷新/重启后的去重。 */
+    static final String BULL_PRELUDE_SCRIPT_TYPE = "BULL_PRELUDE";
+
+    /**
+     * 逆纪元的全市场事件幅度折扣（2026-11-15 A 方案）。熊市里一条 +8% 的"政策利好"
+     * 如果原样落地，会把 -2%/天的纪元漂移整个顶回去——玩家看到的就是"熊市天天涨"。
+     * 顺纪元的事件给满，逆纪元的压到 0.3：利好照发，但在熊市里拉不动大盘。
+     */
+    static final double ERA_OPPOSITE_EVENT_SCALE = 0.30;
+
+    /** 判定"纪元有明确方向"的每日 μ 阈值（0.3%/天）：灾后震荡/再平衡这种微漂移不缩放。 */
+    static final double ERA_DIRECTION_THRESHOLD_PER_DAY = 0.003;
+
+    /**
+     * 全市场事件按纪元方向缩放：只作用于 MARKET 级（个股故事与板块轮动不动）。
+     * 中性纪元（|μ| &lt; 0.3%/天）原样返回，保证灾后震荡/再平衡仍是"事件驱动"。
+     */
+    static double eraAlignedMarketMagnitude(double mag, EraScheduler.EraInstance era) {
+        if (era == null) {
+            return mag;
+        }
+        double dailyMu = era.muMkt() * GameConstants.TOTAL_TICKS;
+        if (Math.abs(dailyMu) < ERA_DIRECTION_THRESHOLD_PER_DAY) {
+            return mag;
+        }
+        return Math.signum(mag) == Math.signum(dailyMu) ? mag : mag * ERA_OPPOSITE_EVENT_SCALE;
+    }
 
     private final UserMessageMapper userMessageMapper;
     private final MessageService messageService;
@@ -104,20 +134,29 @@ public class EventFactory {
         Random rng = WorldRandom.of(gs.getWorldSeed(),
                 "event" + gs.getCurrentDay() + "." + board.getTickIndex());
         board.setNextRollAbsTick(absTick + rng.nextInt(10, 21));
-        if (rng.nextDouble() >= EVENT_GATE) {
-            // 事件出现闸落空分支（35%）由 8.5 主力剧本接管（零剧本待命时入队一个新剧本）
-            mainScriptService.maybeStart(userId, gs, board, rng);
-            return;
-        }
 
-        EraCode era = board.getCurrentEra() != null ? board.getCurrentEra().code() : null;
+        // 第 1 天第一次事件必出牛市前夜重大利好：走独立分支，不掷事件出现闸，
+        // 也不交给主力剧本。game_event 留痕保证刷新/重启后不会二次触发。
+        boolean bullPrelude = gs.getCurrentDay() == 1 && !bullPreludePlayed(userId);
         Set<Long> holdings = eventSelector.holdings(userId);
-        List<EventSkeleton> pool = EventSelector.rollablePool(era, holdings);
-        if (pool.isEmpty()) {
-            return;
+        EventSkeleton skeleton;
+        if (bullPrelude) {
+            skeleton = EventSelector.pickBullPrelude(rng);
+        } else {
+            if (rng.nextDouble() >= EVENT_GATE) {
+                // 事件出现闸落空分支（35%）由 8.5 主力剧本接管（零剧本待命时入队一个新剧本）
+                mainScriptService.maybeStart(userId, gs, board, rng);
+                return;
+            }
+
+            EraCode era = board.getCurrentEra() != null ? board.getCurrentEra().code() : null;
+            List<EventSkeleton> pool = EventSelector.rollablePool(era, holdings);
+            if (pool.isEmpty()) {
+                return;
+            }
+            Set<EraCode> allowed = era != null ? EnumSet.of(era) : EnumSet.noneOf(EraCode.class);
+            skeleton = EventSelector.pickSkeleton(pool, allowed, rng);
         }
-        Set<EraCode> allowed = era != null ? EnumSet.of(era) : EnumSet.noneOf(EraCode.class);
-        EventSkeleton skeleton = EventSelector.pickSkeleton(pool, allowed, rng);
 
         EventSkeleton.Variant variant = skeleton.variants().get(rng.nextInt(skeleton.variants().size()));
         boolean marketWide = skeleton.scope() == EventSkeleton.Scope.MARKET;
@@ -145,6 +184,11 @@ public class EventFactory {
         double lo = skeleton.impactRange()[0];
         double hi = skeleton.impactRange()[1];
         double mag = lo + (hi - lo) * rng.nextDouble();
+        // 全市场消息跟着纪元方向走：熊市里的利好、牛市里的利空都只保留三成幅度。
+        // 个股事件不缩放——每只票自己的故事仍然是随机、可押注的。
+        if (marketWide) {
+            mag = eraAlignedMarketMagnitude(mag, board.getCurrentEra());
+        }
 
         String stockName = targetStockId != null ? StockDefs.byId(targetStockId).name() : null;
         String title = EventTextRenderer.fillSlots(variant.title(), stockName, rng);
@@ -256,7 +300,7 @@ public class EventFactory {
         event.setUserId(userId);
         event.setStockId(targetStockId);
         event.setScope(skeleton.scope().name());
-        event.setScriptType("NONE");
+        event.setScriptType(bullPrelude ? BULL_PRELUDE_SCRIPT_TYPE : "NONE");
         event.setEventType(mag > 0 ? "GOOD" : "BAD");
         event.setImpactPattern(skeleton.pattern().name());
         event.setTitle(title);
@@ -324,6 +368,14 @@ public class EventFactory {
                         chainDue2, chainPct2);
             }
         }
+    }
+
+    /** 第 1 天是否已经出过牛市前夜事件：game_event 留痕，刷新/重启后仍能挡住重复触发。 */
+    private boolean bullPreludePlayed(long userId) {
+        return gameEventMapper.selectCount(new LambdaQueryWrapper<GameEvent>()
+                .eq(GameEvent::getUserId, userId)
+                .eq(GameEvent::getGameDay, 1)
+                .eq(GameEvent::getScriptType, BULL_PRELUDE_SCRIPT_TYPE)) > 0;
     }
 
     /** 重开/登出时清除该 userId 所有待办（防 followup 指向被删除消息）。 */

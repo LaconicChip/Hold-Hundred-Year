@@ -46,11 +46,18 @@ class DayOpenApplier {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-    /** 黑7月崩盘（spec §4.4）：钉跌停的科技板块。 */
+    /** 黑7月崩盘（spec §4.4）：钉跌停的科技板块（现实里科技崩得最深）。 */
     private static final Set<String> CRASH_DOWN_SECTORS = Set.of("半导体", "算力", "通信");
 
-    /** 黑7月崩盘：钉涨停的防御板块。 */
-    private static final Set<String> CRASH_UP_SECTORS = Set.of("银行", "煤炭");
+    /** 黑7月崩盘：不参与"扩大跌停面"的防御板块——它们只靠纪元的相对系数少跌，绝不逆势涨停。 */
+    private static final Set<String> CRASH_DEFENSIVE_SECTORS = Set.of("银行", "煤炭", "白酒");
+
+    /**
+     * 黑7月"基本全崩"的扩面比例：科技之外的股票按 {@code sealRatio × 本系数} 洗牌钉跌停。
+     * 0.7 让跌停面覆盖约六成个股——读起来是"除了防御板块全崩"，而不是只有科技在跌；
+     * 再高就会连续 2~3 天把全市场钉死，跌得比 2015 年真实走势还惨。
+     */
+    private static final double CRASH_BROAD_FACTOR = 0.7;
 
     private static final Map<Long, String> SECTOR_BY_STOCK_ID = StockDefs.ALL.stream()
             .collect(Collectors.toUnmodifiableMap(StockDef::id, StockDef::sector));
@@ -132,8 +139,10 @@ class DayOpenApplier {
 
     /** 剧本日强制行为（spec §4.4）：千股涨停/跌停按 sealRatio 洗牌选股钉板（rng salt
      *  "script"+day，停牌股排除）；救市日全市场 +2%~4% ONCE 冲击入队（salt "rescue"+day）；
-     *  制裁闪崩把 params.targetStockId 钉死跌停；黑7月按板块钉板（半导体/算力/通信 跌停、
-     *  银行/煤炭 涨停）；妖股连板把 params.stockIds 钉涨停；停牌潮（前置阶段，早于钉板）
+     *  制裁闪崩把 params.targetStockId 钉死跌停；黑7月"基本全崩"——科技全部钉跌停，
+     *  其余非防御股按 sealRatio×0.7 扩面钉跌停，银行/煤炭/白酒不钉板（也不逆势涨停）；
+     *  十月收官崩全体温和低开（salt "autumn"+day）并追一条市场级负冲击；
+     *  妖股连板把 params.stockIds 钉涨停；停牌潮（前置阶段，早于钉板）
      *  冻结那几只票并通知；一字断魂刀把 params.targetStockId 钉死跌停并通知；
      *  熔断/IPO 开盘无行为。强制钉板覆盖跳空落地的价格，
      *  current_price 回写 stock_state 保持库内一致。 */
@@ -168,7 +177,9 @@ class DayOpenApplier {
                     int days = 1 + WorldRandom.of(worldSeed, "halt" + newDay).nextInt(3);
                     haltService.haltForDays(userId, board, ts, newDay, days);
                 }
-                case CRASH_WEEK -> sealCrashSectors(userId, board);
+                case CRASH_WEEK -> sealCrashSectors(userId, board,
+                        params.get("sealRatio").asDouble(), shuffleRng);
+                case AUTUMN_CRASH -> applyAutumnCrashOpen(userId, board, params, newDay, worldSeed);
                 case CIRCUIT_BREAKER -> applyCircuitBreakerOpen(userId, board, newDay, worldSeed);
                 case HOT_STREAK -> {
                     // 连板：名单里的票钉在涨停价（停牌中的由 forceSealStock 自己跳过）
@@ -281,20 +292,58 @@ class DayOpenApplier {
         }
     }
 
-    /** 黑7月崩盘：半导体/算力/通信全部钉跌停，银行/煤炭全部钉涨停（停牌股与 ETF 除外）。 */
-    private void sealCrashSectors(long userId, QuoteBoard board) {
+    /**
+     * 黑7月崩盘：科技板块先全部钉跌停；科技之外再按 {@code sealRatio × CRASH_BROAD_FACTOR}
+     * 洗牌扩大跌停面，还原"基本全崩、科技最惨"的现实走势。银行/煤炭/白酒不钉板：
+     * 它们只靠纪元的相对系数跌得更少，不会出现逆势涨停那种假戏。
+     */
+    private void sealCrashSectors(long userId, QuoteBoard board, double sealRatio, Random rng) {
+        List<Long> broad = new ArrayList<>();
         for (Quote quote : board.getQuotes().values()) {
             // ETF 不在板块映射里（get 返回 null，而 Set.of.contains(null) 会 NPE），先跳过
-            if (StockDefs.isEtf(quote.getStockId())) {
+            if (StockDefs.isEtf(quote.getStockId()) || quote.isHalted()) {
                 continue;
             }
             String sector = SECTOR_BY_STOCK_ID.get(quote.getStockId());
             if (CRASH_DOWN_SECTORS.contains(sector)) {
                 forceSealStock(userId, board, quote.getStockId(), SealState.DOWN);
-            } else if (CRASH_UP_SECTORS.contains(sector)) {
-                forceSealStock(userId, board, quote.getStockId(), SealState.UP);
+            } else if (!CRASH_DEFENSIVE_SECTORS.contains(sector)) {
+                broad.add(quote.getStockId());
             }
         }
+        Collections.shuffle(broad, rng);
+        int target = (int) Math.round(broad.size() * sealRatio * CRASH_BROAD_FACTOR);
+        for (int i = 0; i < target && i < broad.size(); i++) {
+            forceSealStock(userId, board, broad.get(i), SealState.DOWN);
+        }
+    }
+
+    /**
+     * 十月收官崩：收官日全体非 ETF、非停牌股温和低开 −(gapMin..gapMax)（rng salt "autumn"+day），
+     * 不封板；再入一条市场级负冲击当盘中余震。幅度只有七月的三分之一左右——
+     * 玩家看到的是"跌着收尾"，而不是第二个黑7月。
+     */
+    private void applyAutumnCrashOpen(long userId, QuoteBoard board, JsonNode params,
+                                      int newDay, long worldSeed) {
+        double gapMin = params.path("gapMin").asDouble(0.015);
+        double gapMax = params.path("gapMax").asDouble(0.035);
+        Random rng = WorldRandom.of(worldSeed, "autumn" + newDay);
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || StockDefs.isEtf(quote.getStockId())) {
+                continue;
+            }
+            double gap = -(gapMin + (gapMax - gapMin) * rng.nextDouble());
+            sealMachine.applyOpenGap(quote, gap, rng);
+            userStockStateMapper.update(null, new UpdateWrapper<UserStockState>()
+                    .eq("user_id", userId)
+                    .eq("stock_id", quote.getStockId())
+                    .set("open_price", BigDecimal.valueOf(quote.getOpen()))
+                    .set("high_price", BigDecimal.valueOf(quote.getHigh()))
+                    .set("low_price", BigDecimal.valueOf(quote.getLow()))
+                    .set("current_price", BigDecimal.valueOf(quote.getCurrent())));
+        }
+        board.getShocks().enqueue(new PriceShock(0L, true,
+                -(0.008 + 0.012 * rng.nextDouble()), 1, PriceShock.Decay.ONCE));
     }
 
     /** 强制钉板：sealed=direction、current=对应涨跌停价、sealTicksLeft=TOTAL_TICKS（封至收盘），

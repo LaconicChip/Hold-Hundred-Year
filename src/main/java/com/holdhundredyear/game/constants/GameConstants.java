@@ -166,8 +166,22 @@ public final class GameConstants {
      * 但又不至于"过线就贴板"（贴板率另由 {@code VolatilityDistributionTest} 看住）。
      * 验收见 {@code EraSignalVisibilityTest}（方向）与
      * {@code VolatilityDistributionTest}（量级/贴板率必须同时复跑）。
+     *
+     * <p><b>2026-11-15 A 方案降到 0.16</b>：删掉 driftOffset 后，指数方向重新由
+     * {@link com.holdhundredyear.game.constants.EraDefs} 的 μ 决定；同时发现日内 OU
+     * 均值回归会吃掉约一半的当日漂移，所以档案里的 μ 是按十局导出的实测值反推的，
+     * 不能按纸面 "μ×90" 直接估。改这里或改 EraDefs 的 μ 都必须重跑十局导出。
      */
-    public static final double ERA_DRIFT_SCALE = 0.18;
+    public static final double ERA_DRIFT_SCALE = 0.16;
+
+    /**
+     * 板块相对系数的额外缩放。2026-11-15 A 方案：去掉 driftOffset 后不再需要靠"压平板块"
+     * 来控制指数漂移——等权板块平均对指数的影响只有 ±0.3%/天，真正决定方向的是 muMkt。
+     * 1.35 让领涨/领跌板块的组间差回到旧版 0.18 标定的量级（`EraSignalVisibilityTest`
+     * 的领跌组要求 &lt; -0.6%/天，0.85 时实测 -0.50%、1.2 时 -0.56%，再放大一档留余量）。
+     * 改这个值必须同时复跑十局导出与 EraSignalVisibilityTest。
+     */
+    public static final double SECTOR_COEF_SCALE = 1.35;
 
     /**
      * 触发磁吸的涨跌幅阈值。2026-10-16 重标定 0.065 → 0.08；2026-10-20 引擎大改再抬到 0.09。

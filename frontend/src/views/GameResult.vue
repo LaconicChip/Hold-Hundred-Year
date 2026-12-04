@@ -28,6 +28,10 @@
             历时 <span class="num">{{ result.endDay || market.totalDays }}</span> 个交易日，
             总收益率 <span class="num up">{{ fmtPct(result.totalReturnPct) }}</span>、
             百年指数涨幅 <span class="num" :class="pctCls(result.indexGainPct)">{{ fmtPct(result.indexGainPct) }}</span>、
+            相对指数 <span class="num" :class="pctCls(result.excessReturnPct || 0)">{{ fmtPct(result.excessReturnPct || 0) }}</span>
+            <span class="verdict" :class="(result.excessReturnPct || 0) >= 0 ? 'win' : 'lose'">
+              {{ (result.excessReturnPct || 0) >= 0 ? '跑赢指数' : '跑输指数' }}
+            </span>、
             最终段位<b>{{ result.finalTierName || '散户' }}</b>，特发此状，以资鼓励。
           </p>
           <p class="cert-sign">百年证券营业部</p>
@@ -45,6 +49,10 @@
           <p class="comic-sub">
             负债 <span class="num">{{ fmtMoney(debtOf) }}</span>
             ｜ 存活 <span class="num">{{ result.endDay || '—' }}</span> 个交易日
+          </p>
+          <p class="comic-verdict" :class="(result.excessReturnPct || 0) >= 0 ? 'win' : 'lose'">
+            相对百年指数 {{ fmtPct(result.excessReturnPct || 0) }} ·
+            {{ (result.excessReturnPct || 0) >= 0 ? '跑赢指数' : '跑输指数' }}
           </p>
         </div>
         <div class="panels">
@@ -73,7 +81,15 @@
         <div v-if="!curve.length" class="empty block-empty">
           <span class="empty-title">暂无曲线数据</span>
         </div>
-        <VChart v-else class="curve" :option="curveOption" :autoresize="true" />
+        <template v-else>
+          <div class="curve-caption">
+            <span>你的资产 <b :class="pctCls(result.totalReturnPct)">{{ fmtPct(result.totalReturnPct) }}</b></span>
+            <span>百年指数 <b :class="pctCls(result.indexGainPct)">{{ fmtPct(result.indexGainPct) }}</b></span>
+            <span>超额 <b :class="pctCls(result.excessReturnPct || 0)">{{ fmtPct(result.excessReturnPct || 0) }}</b></span>
+            <span class="curve-note-inline">开局归一为 100</span>
+          </div>
+          <VChart class="curve" :option="curveOption" :autoresize="true" />
+        </template>
       </section>
 
       <!-- 最终排行榜 -->
@@ -159,7 +175,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { fetchGameResult, restartGame } from '@/api/game'
 import { useMarketStore } from '@/stores/market'
 import { useUserStore } from '@/stores/user'
-import { token } from '@/styles/theme'
+import { buildCurveOption, buildCurveView } from '@/utils/equityCurve'
 import NpcAvatar from '@/components/NpcAvatar.vue'
 import SealStamp from '@/components/SealStamp.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
@@ -169,12 +185,12 @@ import rooftopImg from '@/assets/img/rooftop.png'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent } from 'echarts/components'
 import VChart from 'vue-echarts'
 import { fmtPctDash as fmtPct, fmtMoneyDash as fmtMoney } from '@/utils/format'
 
 // 按需注册 ECharts 模块（与 Assets 页一致）
-use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent])
 
 const router = useRouter()
 const user = useUserStore()
@@ -211,85 +227,9 @@ const debtOf = computed(() => {
   return 0
 })
 
-// 曲线配置（净资产红实线左轴 / 指数墨灰虚线右轴，配色取令牌）
-const curveOption = computed(() => {
-  const cBrand = token('--brand')
-  const cInk2 = token('--ink-2')
-  const cInk = token('--ink')
-  const cCard = token('--card')
-  const cDash = token('--dash')
-
-  const days = curve.value.map((p) => p.gameDay)
-  const net = curve.value.map((p) => +(+p.netAsset).toFixed(2))
-  const idx = curve.value.map((p) => +(+p.indexValue).toFixed(2))
-  return {
-    color: [cBrand, cInk2],
-    grid: { left: 62, right: 58, top: 16, bottom: 30 },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: cCard,
-      borderColor: cInk,
-      borderWidth: 2,
-      padding: [6, 10],
-      textStyle: { color: cInk, fontSize: 12 }
-    },
-    legend: {
-      data: ['净资产', '百年指数'],
-      top: 0,
-      right: 0,
-      itemWidth: 18,
-      itemHeight: 8,
-      textStyle: { color: cInk, fontSize: 12, fontWeight: 700 }
-    },
-    xAxis: {
-      type: 'category',
-      data: days,
-      boundaryGap: false,
-      axisLine: { lineStyle: { color: cInk, width: 1.5 } },
-      axisTick: { show: false },
-      axisLabel: { color: cInk2, fontSize: 11 }
-    },
-    yAxis: [
-      {
-        type: 'value',
-        name: '净资产',
-        nameTextStyle: { color: cInk2, fontSize: 11 },
-        scale: true,
-        axisLabel: { color: cInk2, fontSize: 11 },
-        splitLine: { lineStyle: { color: cDash, type: 'dashed' } }
-      },
-      {
-        type: 'value',
-        name: '指数',
-        nameTextStyle: { color: cInk2, fontSize: 11 },
-        scale: true,
-        axisLabel: { color: cInk2, fontSize: 11 },
-        splitLine: { show: false }
-      }
-    ],
-    series: [
-      {
-        name: '净资产',
-        type: 'line',
-        yAxisIndex: 0,
-        data: net,
-        smooth: false,
-        showSymbol: false,
-        lineStyle: { width: 2.6, color: cBrand },
-        areaStyle: { color: cBrand, opacity: 0.08 }
-      },
-      {
-        name: '百年指数',
-        type: 'line',
-        yAxisIndex: 1,
-        data: idx,
-        smooth: false,
-        showSymbol: false,
-        lineStyle: { width: 2, color: cInk2, type: 'dashed' }
-      }
-    ]
-  }
-})
+// 曲线：首日归一 100，单轴，避免双 Y 轴各自缩放导致“乱穿”
+const curveView = computed(() => buildCurveView(curve.value))
+const curveOption = computed(() => buildCurveOption(curveView.value))
 
 function npcCodeOf(name) {
   return resolveNpcCode(name || '') || 'SYSTEM'
@@ -425,6 +365,18 @@ onMounted(load)
   text-align: left;
 }
 .cert-body b { color: var(--seal); padding: 0 2px; }
+.verdict {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 6px;
+  border: var(--border-thin);
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.verdict.win { color: var(--up); border-color: var(--up); }
+.verdict.lose { color: var(--down); border-color: var(--down); }
+
 .cert-sign {
   margin-top: var(--sp-4);
   text-align: right;
@@ -476,6 +428,13 @@ onMounted(load)
   color: var(--ink-2);
   font-size: var(--fs-md);
 }
+.comic-verdict {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.comic-verdict.win { color: var(--up); }
+.comic-verdict.lose { color: var(--down); }
 .panels {
   margin-top: var(--sp-3);
   display: grid;
@@ -518,6 +477,17 @@ onMounted(load)
 /* ---------- 通用区块 ---------- */
 .block-card { padding: var(--sp-3) var(--sp-4); }
 .block-empty { padding: var(--sp-6) var(--sp-4); }
+.curve-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.curve-caption b { font-weight: 800; }
+.curve-note-inline { margin-left: auto; font-size: var(--fs-xs); color: var(--ink-3); }
 .curve { width: 100%; height: 320px; }
 
 /* 排行榜行 */

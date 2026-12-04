@@ -32,6 +32,9 @@ public class GameResultDTO {
     /** 指数涨幅（%）=（终局指数 / 1000 − 1）× 100 */
     private Double indexGainPct;
 
+    /** 相对百年指数超额（%）= 总收益率 − 指数涨幅；终局胜负按它判跑赢/跑输 */
+    private Double excessReturnPct;
+
     /** 最终段位代码 */
     private String finalTier;
 

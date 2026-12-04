@@ -217,9 +217,9 @@ h2 {
 }
 h2::before {
   content: "";
-  width: 4px;
-  height: 18px;
-  background: var(--brand);
+  width: 3px;
+  height: 16px;
+  background: var(--ink-2);
   border-radius: 2px;
   display: inline-block;
   flex: none;
@@ -331,6 +331,104 @@ h3 {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: var(--sp-4);
+}
+
+/* 账本轻框：一张主纸 + 内部分隔，不再每块都套描边卡 */
+.sheet {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--sp-5);
+}
+.sheet-flat {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-3);
+}
+.section-title,
+.card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-body);
+  font-size: var(--fs-lg);
+  font-weight: 800;
+  margin: 0;
+}
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-3);
+}
+.title-ic-sm {
+  width: 1em;
+  height: 1em;
+  color: var(--brand);
+}
+.empty-art {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+}
+.divided {
+  display: grid;
+  gap: 0;
+}
+.divided > * {
+  min-width: 0;
+  padding: 0 var(--sp-3);
+}
+.divided > *:first-child { padding-left: 0; }
+.divided > *:last-child { padding-right: 0; }
+.divided > * + * { border-left: 1px solid var(--line); }
+
+/* 主操作 / 次级文字操作 */
+.action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+.btn-action {
+  font-size: var(--fs-lg);
+  padding: 10px 24px;
+}
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+.text-action:hover { color: var(--ink); text-decoration: underline; }
+.text-action:disabled { color: var(--ink-3); cursor: not-allowed; text-decoration: none; }
+.callout {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--orange);
+  border-radius: var(--radius-sm);
+  background: var(--paper-warm);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.55;
 }
 /* 深色面板（跑马灯 / 弹幕共用） */
 .night {
@@ -665,9 +763,9 @@ table.tbl th {
   font-family: var(--font-body);
   font-weight: 700;
   font-size: var(--fs-xs);
-  letter-spacing: 0.3px;
+  letter-spacing: 0;
   color: var(--ink-2);
-  border-bottom: 1.5px solid var(--ink);
+  border-bottom: 1px solid var(--line);
   padding: var(--sp-2) 6px;
   text-align: right;
   white-space: nowrap;
@@ -683,7 +781,8 @@ table.tbl td {
 }
 table.tbl tbody tr:last-child td { border-bottom: none; }
 table.tbl tbody tr:hover td { background: var(--hover); }
-table.tbl.zebra tbody tr:nth-child(even) td { background: rgba(214, 205, 186, 0.1); }
+/* 账本轻框：去掉斑马纹，靠行线与对齐区分，不再用整行底色制造噪声 */
+table.tbl.zebra tbody tr:nth-child(even) td { background: transparent; }
 table.tbl.zebra tbody tr:nth-child(even):hover td { background: var(--hover); }
 table.tbl td.r-up { background: var(--up-soft); }
 table.tbl td.r-down { background: var(--down-soft); }
