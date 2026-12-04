@@ -2,6 +2,7 @@ package com.holdhundredyear.event;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.holdhundredyear.game.constants.NpcDefs;
+import com.holdhundredyear.game.model.enums.EraCode;
 import com.holdhundredyear.game.model.enums.SealState;
 import com.holdhundredyear.game.model.enums.VolRegime;
 import com.holdhundredyear.market.QuoteBoardRegistry;
@@ -17,6 +18,7 @@ import com.holdhundredyear.market.mapper.UserDailySnapshotMapper;
 import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.market.mapper.UserMessageMapper;
 import com.holdhundredyear.market.quote.QuoteBoard;
+import com.holdhundredyear.world.EraScheduler.EraInstance;
 import com.holdhundredyear.world.WorldSeeder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,9 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * NPC 服务（Task 8.4）集成测试（hold_year_test 库，方法级事务自动回滚）。
+ * NPC 服务（Task 8.4 + 附录 A.6）集成测试（hold_year_test 库，方法级事务自动回滚）。
  * 覆盖：静态纯函数的统计行为（nextAsset 可复现、damaDeclines ≈65%、laoliParkingTrigger 布尔、
- * blackJulyWithdraw 销户状态），以及收盘集成（NPC 资产演进落快照、同 seed 两世界一致、
+ * blackJulyWithdraw 销户状态）、画像有输有赢（熊市失血按 β 加权、深跌日天台/销户且不再回来、
+ * 牛市不额外失血、同种子两世界在熊市里仍一致），以及收盘集成（NPC 资产演进落快照、
  * 张大妈荐股消息、老李停车场消息、@玩家龙虎榜/割肉与每日限流）。
  */
 @SpringBootTest
@@ -129,6 +133,137 @@ class NpcServiceTest {
         }
         assertEquals("ACTIVE", NpcService.blackJulyWithdraw("LAOWANG", false),
                 "outside black July even a withdraw NPC must stay ACTIVE");
+    }
+
+    // ---- 附录 A.6：画像有输有赢 ----
+
+    @Test
+    void eraBleedOnlyHitsBearErasAndScalesWithBeta() {
+        assertEquals(0.0, NpcService.eraBleed(false, 1.6), 0.0, "a bull era must not bleed");
+        assertEquals(0.0, NpcService.eraBleed(false, 0.5), 0.0, "a bull era must not bleed");
+        double levered = NpcService.eraBleed(true, 1.6);
+        double indexer = NpcService.eraBleed(true, 0.5);
+        assertTrue(levered < 0 && indexer < 0, "a bear era must bleed every NPC");
+        assertTrue(levered < indexer, "a leveraged trend-chaser must bleed harder than an index investor");
+    }
+
+    @Test
+    void wipeoutStatusPutsLaowangOnTheRooftop() {
+        assertEquals("天台排队中", NpcService.wipeoutStatus("LAOWANG"));
+        for (NpcDefs.Npc npc : NpcDefs.ALL) {
+            if ("LAOWANG".equals(npc.code())) {
+                continue;
+            }
+            assertEquals("已销户", NpcService.wipeoutStatus(npc.code()), npc.code());
+        }
+    }
+
+    @Test
+    void bearEraMakesEveryNpcLoseWhileBullEraLetsThemWin() {
+        long userId = seedFixed(20260904L);
+        UserGameState gs = gameState(userId);
+        QuoteBoard board = quoteBoardRegistry.getOrLoad(userId);
+
+        board.setCurrentEra(bearEra());
+        JsonNode bear = MAPPER.readTree(npcService.dailyAssetsJson(userId, 1, gs, board, -0.02));
+        board.setCurrentEra(bullEra());
+        JsonNode bull = MAPPER.readTree(npcService.dailyAssetsJson(userId, 1, gs, board, 0.02));
+
+        for (int i = 0; i < bear.size(); i++) {
+            String code = bear.get(i).get("code").asString();
+            assertTrue(bear.get(i).get("asset").asDouble() < 100000.0,
+                    code + " must lose money on a down day in a bear era");
+            assertTrue(bull.get(i).get("asset").asDouble() > 100000.0,
+                    code + " must make money on an up day in a bull era");
+        }
+    }
+
+    @Test
+    void sameSeedTwoWorldsStayIdenticalInABearEra() {
+        long a = seedFixed(20260203L);
+        long b = seedFixed(20260203L);
+        quoteBoardRegistry.getOrLoad(a).setCurrentEra(bearEra());
+        quoteBoardRegistry.getOrLoad(b).setCurrentEra(bearEra());
+
+        String jsonA = npcService.dailyAssetsJson(a, 1, gameState(a), quoteBoardRegistry.getOrLoad(a), -0.02);
+        String jsonB = npcService.dailyAssetsJson(b, 1, gameState(b), quoteBoardRegistry.getOrLoad(b), -0.02);
+
+        assertEquals(jsonA, jsonB, "the same seed on two worlds must yield identical NPC assets json");
+    }
+
+    @Test
+    void deepBearDayWipesOutLeveragedNpcsAndSparesIndexInvestors() {
+        long userId = seedFixed(20260904L);
+        UserGameState gs = gameState(userId);
+        QuoteBoard board = quoteBoardRegistry.getOrLoad(userId);
+        board.setCurrentEra(bearEra());
+
+        JsonNode npcs = MAPPER.readTree(npcService.dailyAssetsJson(userId, 1, gs, board, -0.30));
+
+        assertEquals("天台排队中", statusOf(npcs, "LAOWANG"), "a -30% day in a bear era wipes out the leveraged one");
+        assertEquals("已销户", statusOf(npcs, "XINJIMIN"), "so does the theme-chaser");
+        assertEquals("ACTIVE", statusOf(npcs, "LAOLI"), "a low-beta index investor survives");
+        assertEquals("ACTIVE", statusOf(npcs, "LAOQIAN"), "so does the dividend holder");
+    }
+
+    @Test
+    void wipedOutNpcNeverComesBack() {
+        long userId = seedFixed(20260904L);
+        UserGameState gs = gameState(userId);
+        QuoteBoard board = quoteBoardRegistry.getOrLoad(userId);
+        board.setCurrentEra(bearEra());
+        String day1 = npcService.dailyAssetsJson(userId, 1, gs, board, -0.30);
+        insertSnapshotJson(userId, 1, day1);
+
+        board.setCurrentEra(bullEra());
+        JsonNode day2 = MAPPER.readTree(npcService.dailyAssetsJson(userId, 2, gs, board, 0.05));
+
+        assertEquals(assetOf(MAPPER.readTree(day1), "LAOWANG"), assetOf(day2, "LAOWANG"), 1e-9,
+                "a wiped-out NPC's asset must stay frozen");
+        assertEquals("天台排队中", statusOf(day2, "LAOWANG"), "and it must stay out even in a bull era");
+        assertEquals("ACTIVE", statusOf(day2, "LAOLI"), "survivors keep trading");
+    }
+
+    /** 熊市纪元（μ&lt;0）：股灾的 μ 档。 */
+    private static EraInstance bearEra() {
+        return new EraInstance(3, EraCode.CRASH, 21, 28, -0.0002, Map.of());
+    }
+
+    /** 牛市纪元（μ&gt;0）。 */
+    private static EraInstance bullEra() {
+        return new EraInstance(1, EraCode.BROKER_DANCE, 1, 10, 0.0003, Map.of());
+    }
+
+    private static String statusOf(JsonNode npcs, String code) {
+        for (JsonNode npc : npcs) {
+            if (code.equals(npc.get("code").asString())) {
+                return npc.get("status").asString();
+            }
+        }
+        throw new AssertionError("NPC row missing: " + code);
+    }
+
+    private static double assetOf(JsonNode npcs, String code) {
+        for (JsonNode npc : npcs) {
+            if (code.equals(npc.get("code").asString())) {
+                return npc.get("asset").asDouble();
+            }
+        }
+        throw new AssertionError("NPC row missing: " + code);
+    }
+
+    /** 落一条只带 NPC JSON 的快照（把上一日的 NPC 状态钉进库里，供次日读峰值与状态）。 */
+    private void insertSnapshotJson(long userId, int gameDay, String npcAssetsJson) {
+        UserDailySnapshot snapshot = new UserDailySnapshot();
+        snapshot.setUserId(userId);
+        snapshot.setGameDay(gameDay);
+        snapshot.setCash(BigDecimal.valueOf(100000.00));
+        snapshot.setMarketValue(BigDecimal.ZERO);
+        snapshot.setDebt(BigDecimal.ZERO);
+        snapshot.setNetAsset(BigDecimal.valueOf(100000.00));
+        snapshot.setIndexValue(1000.0);
+        snapshot.setNpcAssetsJson(npcAssetsJson);
+        userDailySnapshotMapper.insert(snapshot);
     }
 
     // ---- 集成：资产演进与角色线 ----

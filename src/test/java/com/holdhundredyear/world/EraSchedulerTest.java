@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EraSchedulerTest {
@@ -38,13 +39,28 @@ class EraSchedulerTest {
 
     @Test
     void eraDisplayNamesMatchSpecExactly() {
-        String[] expectedNames = {"牛市启动", "全民疯牛", "股灾降临", "灾后震荡", "熔断开局",
-                "蓝筹白马慢牛", "贸易战熊市", "新能源结构牛", "AI疯牛", "黑7月", "震荡再平衡"};
+        String[] expectedNames = {"券商起舞", "杠杆疯牛", "股灾降临", "二次探底", "熔断开局",
+                "漂亮50", "贸易战熊市", "宁组合", "AI抱团", "盛夏崩盘", "二次探底·政策底"};
         EraCode[] codes = EraCode.values();
         assertEquals(expectedNames.length, codes.length);
         for (int i = 0; i < codes.length; i++) {
             assertEquals(expectedNames[i], codes[i].getName(), "display name of " + codes[i]);
         }
+    }
+
+    /** 旧存档里的 era_code 还是 2026-12 改名前的枚举名，EraCode.of 必须认得。 */
+    @Test
+    void legacyEraCodeNamesStillResolve() {
+        assertEquals(EraCode.BROKER_DANCE, EraCode.of("BULL_START"));
+        assertEquals(EraCode.LEVERAGE_BULL, EraCode.of("EUPHORIA"));
+        assertEquals(EraCode.SECOND_DIP, EraCode.of("POST_CRASH"));
+        assertEquals(EraCode.PRETTY_FIFTY, EraCode.of("BLUE_CHIP"));
+        assertEquals(EraCode.NING_GROUP, EraCode.of("NEW_ENERGY"));
+        assertEquals(EraCode.AI_CLUSTER, EraCode.of("AI_BULL"));
+        assertEquals(EraCode.SUMMER_CRASH, EraCode.of("BLACK_JULY"));
+        assertEquals(EraCode.SECOND_DIP_POLICY_BOTTOM, EraCode.of("REBALANCE"));
+        assertEquals(EraCode.CRASH, EraCode.of("CRASH"));
+        assertThrows(IllegalArgumentException.class, () -> EraCode.of("NOT_AN_ERA"));
     }
 
     @Test
@@ -151,31 +167,90 @@ class EraSchedulerTest {
                 JsonNode params = mapper.readTree(era.paramsJson());
                 assertTrue(params.has("muMkt"), "seed " + seed + " era " + (i + 1) + " paramsJson misses muMkt");
                 assertTrue(params.has("sectorCoefs"), "seed " + seed + " era " + (i + 1) + " paramsJson misses sectorCoefs");
+                assertTrue(params.has("segments"), "seed " + seed + " era " + (i + 1) + " paramsJson misses segments");
 
                 // 档案里的 mu/sector 是相对强度，落地统一乘标定系数（见 GameConstants），
                 // 所以这里断言的是"缩放后的区间"，别改回原值：那等于把标定偷偷取消。
                 double muScale = GameConstants.ERA_DRIFT_SCALE;
                 double sectorScale = GameConstants.ERA_DRIFT_SCALE * GameConstants.SECTOR_COEF_SCALE;
-                double muMkt = params.get("muMkt").asDouble();
-                assertTrue(muMkt >= def.muMin() * muScale && muMkt <= def.muMax() * muScale,
-                        "seed " + seed + " era " + (i + 1) + " muMkt " + muMkt
-                                + " outside [" + def.muMin() * muScale + "," + def.muMax() * muScale + "]");
 
-                JsonNode sectorCoefs = params.get("sectorCoefs");
-                Set<String> actualKeys = new HashSet<>();
-                for (Map.Entry<String, JsonNode> e : sectorCoefs.properties()) {
-                    actualKeys.add(e.getKey());
+                JsonNode segments = params.get("segments");
+                assertEquals(def.segments().size(), segments.size(),
+                        "seed " + seed + " era " + (i + 1) + " segment count mismatch");
+                double shareSum = 0.0;
+                for (int s = 0; s < segments.size(); s++) {
+                    JsonNode segment = segments.get(s);
+                    EraDefs.SegmentDef segDef = def.segments().get(s);
+                    shareSum += segment.get("share").asDouble();
+                    double mu = segment.get("muMkt").asDouble();
+                    assertTrue(mu >= segDef.muMin() * muScale && mu <= segDef.muMax() * muScale,
+                            "seed " + seed + " era " + (i + 1) + " segment " + s + " mu " + mu
+                                    + " outside [" + segDef.muMin() * muScale + "," + segDef.muMax() * muScale + "]");
+                    JsonNode coefs = segment.get("sectorCoefs");
+                    Set<String> actualKeys = new HashSet<>();
+                    for (Map.Entry<String, JsonNode> e : coefs.properties()) {
+                        actualKeys.add(e.getKey());
+                    }
+                    assertEquals(segDef.sectorRanges().keySet(), actualKeys,
+                            "seed " + seed + " era " + (i + 1) + " segment " + s + " sectorCoefs keys mismatch");
+                    for (Map.Entry<String, EraDefs.SectorRange> e : segDef.sectorRanges().entrySet()) {
+                        double coef = coefs.get(e.getKey()).asDouble();
+                        assertTrue(coef >= e.getValue().min() * sectorScale
+                                        && coef <= e.getValue().max() * sectorScale,
+                                "seed " + seed + " era " + (i + 1) + " segment " + s + " sector " + e.getKey()
+                                        + " coef " + coef + " outside [" + e.getValue().min() * sectorScale
+                                        + "," + e.getValue().max() * sectorScale + "]");
+                    }
                 }
-                assertEquals(def.sectorRanges().keySet(), actualKeys,
-                        "seed " + seed + " era " + (i + 1) + " sectorCoefs keys mismatch");
-                for (Map.Entry<String, EraDefs.SectorRange> e : def.sectorRanges().entrySet()) {
-                    double coef = sectorCoefs.get(e.getKey()).asDouble();
-                    assertTrue(coef >= e.getValue().min() * sectorScale && coef <= e.getValue().max() * sectorScale,
-                            "seed " + seed + " era " + (i + 1) + " sector " + e.getKey()
-                                    + " coef " + coef + " outside [" + e.getValue().min() * sectorScale
-                                    + "," + e.getValue().max() * sectorScale + "]");
-                }
+                assertEquals(1.0, shareSum, 1e-9,
+                        "seed " + seed + " era " + (i + 1) + " segment shares must sum to 1");
+
+                // muMkt/sectorCoefs 保留首段（params_json 兼容旧读法）
+                assertEquals(segments.get(0).get("muMkt").asDouble(), params.get("muMkt").asDouble(), 1e-12,
+                        "seed " + seed + " era " + (i + 1) + " muMkt must be the first segment");
             }
+        }
+    }
+
+    /**
+     * 分段 μ：每一段都要真的被某几天用上（占比掷出来不能是 0），
+     * 且按相对位置选段的结果在纪元内单调不回头。
+     */
+    @Test
+    void segmentsCoverTheEraAndSelectionIsMonotonic() {
+        for (long seed = 1; seed <= 200; seed++) {
+            for (EraInstance era : scheduler.roll(seed)) {
+                List<EraScheduler.Segment> segments = era.segmentsOrFallback();
+                assertTrue(segments.size() >= 1, "seed " + seed + " era " + era.eraIndex() + " has no segment");
+                assertTrue(segments.size() <= 3, "seed " + seed + " era " + era.eraIndex() + " has too many segments");
+                for (EraScheduler.Segment segment : segments) {
+                    assertTrue(segment.share() > 0.0, "seed " + seed + " era " + era.eraIndex() + " zero share");
+                }
+                int lastIndex = 0;
+                for (int day = era.startDay(); day <= era.endDay(); day++) {
+                    int index = era.segmentIndexFor(day);
+                    assertTrue(index >= lastIndex, "seed " + seed + " era " + era.eraIndex()
+                            + " segment order must not go backwards at day " + day);
+                    lastIndex = index;
+                }
+                assertEquals(0, era.segmentIndexFor(era.startDay()),
+                        "seed " + seed + " era " + era.eraIndex() + " must start in its first segment");
+            }
+        }
+    }
+
+    /**
+     * 纪元 11（二次探底·政策底）标准模式至少 4 天：要装下"9 月磨底 / 10 月再崩 ×2 / 11 月政策底"
+     * 三段，末段还压着收官日。附录 A.1 要求 EraSchedulerTest 断言这一条。
+     */
+    @Test
+    void eraElevenKeepsAtLeastFourDaysInStandardMode() {
+        for (long seed = 1; seed <= 1000; seed++) {
+            EraInstance era11 = scheduler.roll(seed, GameMode.STANDARD).get(10);
+            int len = era11.endDay() - era11.startDay() + 1;
+            assertTrue(len >= 4, "seed " + seed + " standard era 11 length " + len + " < 4");
+            assertEquals(GameMode.STANDARD.totalDays(), era11.endDay(),
+                    "seed " + seed + " era 11 must close the run");
         }
     }
 
@@ -200,9 +275,53 @@ class EraSchedulerTest {
         assertEquals(21, knownSectors.size());
         for (long seed = 1; seed <= 50; seed++) {
             for (EraInstance era : scheduler.roll(seed)) {
-                for (String sector : era.sectorCoefs().keySet()) {
-                    assertTrue(knownSectors.contains(sector), "unknown sector key: " + sector);
+                for (EraScheduler.Segment segment : era.segmentsOrFallback()) {
+                    for (String sector : segment.sectorCoefs().keySet()) {
+                        assertTrue(knownSectors.contains(sector), "unknown sector key: " + sector);
+                    }
                 }
+            }
+        }
+    }
+
+    /** 贸易战熊市（纪元 7）板块系数一律非正：2018 年 28 个行业全跌，农业只在反制清单当天脉冲。 */
+    @Test
+    void tradeWarEraGivesNoSectorAPositiveCoefficient() {
+        for (long seed = 1; seed <= 200; seed++) {
+            EraInstance era7 = scheduler.roll(seed).get(6);
+            assertEquals(EraCode.TRADE_WAR, era7.code());
+            for (EraScheduler.Segment segment : era7.segmentsOrFallback()) {
+                for (Map.Entry<String, Double> coef : segment.sectorCoefs().entrySet()) {
+                    assertTrue(coef.getValue() <= 0.0, "seed " + seed + " trade-war sector " + coef.getKey()
+                            + " got a positive coefficient " + coef.getValue());
+                }
+            }
+        }
+    }
+
+    /**
+     * 结构感保留：牛市纪元（1/2/6/8/9）的市场 μ 一律为正（整体偏牛），且结构牛（纪元 6/8/9）的
+     * μ 上限低于纯牛市（纪元 1/2）——赛道涨幅仍主要来自板块系数，指数只是小涨。
+     * （2026-12-04 起纪元 6/8/9 的 μ 已为保持整体偏牛而抬高，不再是真实口径的 +0.05%~+0.25%。）
+     *
+     * <p>断言写在<b>档案区间</b>上（不是本局掷出的值）：掷出的值是区间内的随机点，
+     * 两个区间的样本点完全可能交叉，用它比大小会随机红。
+     */
+    @Test
+    void bullErasStayPositiveAndStructuralOnesStayBelowThePureBulls() {
+        double pureBullCap = 0.0;
+        for (int index : new int[]{0, 1}) {
+            for (EraDefs.SegmentDef segment : EraDefs.ALL.get(index).segments()) {
+                assertTrue(segment.muMin() > 0.0, "era " + (index + 1) + " market mu must stay positive");
+                pureBullCap = Math.max(pureBullCap, segment.muMax());
+            }
+        }
+        for (int index : new int[]{5, 7, 8}) {
+            for (EraDefs.SegmentDef segment : EraDefs.ALL.get(index).segments()) {
+                assertTrue(segment.muMin() > 0.0 && segment.muMax() < pureBullCap,
+                        "era " + (index + 1) + " market mu [" + segment.muMin() + ","
+                                + segment.muMax() + "] must stay positive but below the pure bull eras "
+                                + pureBullCap);
             }
         }
     }

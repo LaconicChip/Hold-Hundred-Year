@@ -163,8 +163,8 @@ class EventSkeletonsTest {
                 .toList();
         assertEquals(8, bullPrelude.size(), "bull prelude pool must hold exactly 8 skeletons");
         for (EventSkeleton skeleton : bullPrelude) {
-            assertTrue(skeleton.eras().contains(EraCode.BULL_START),
-                    "bull prelude must be usable in BULL_START: " + skeleton.code());
+            assertTrue(skeleton.eras().contains(EraCode.BROKER_DANCE),
+                    "bull prelude must be usable in BROKER_DANCE: " + skeleton.code());
             assertTrue(skeleton.impactRange()[0] > 0 && skeleton.impactRange()[1] > 0,
                     "bull prelude must be positive: " + skeleton.code());
             assertTrue(skeleton.scope() == EventSkeleton.Scope.MARKET

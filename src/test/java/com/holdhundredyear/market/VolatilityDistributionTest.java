@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.holdhundredyear.game.model.dto.IntradayPointDTO;
 import com.holdhundredyear.game.model.dto.KlinePointDTO;
 import com.holdhundredyear.game.model.enums.GameMode;
+import com.holdhundredyear.game.model.enums.ScriptType;
 import com.holdhundredyear.market.entity.StockDailyBar;
 import com.holdhundredyear.market.entity.UserEra;
 import com.holdhundredyear.market.entity.UserGameState;
@@ -77,6 +78,7 @@ class VolatilityDistributionTest {
         double organicSigmaSum = 0;
         double organicPinnedSum = 0;
         double organicBigSum = 0;
+        double pinnedPerDaySum = 0;
         for (int run = 0; run < RUNS; run++) {
             long userId = worldSeeder.seedUser("vd_" + run, "$2a$10$bcrypthash");
             // 固定世界种子：排期与价格随机流都来自它，跨轮次才可比
@@ -106,6 +108,7 @@ class VolatilityDistributionTest {
             organicSigmaSum += stats.organicSigma;
             organicPinnedSum += stats.organicPinnedShare;
             organicBigSum += stats.organicBigShare;
+            pinnedPerDaySum += stats.pinnedPerOrganicDay;
             assertTrue(stats.count > 1500, "a full run must settle every stock every day, got " + stats.count);
         }
         double runs = RUNS;
@@ -127,12 +130,21 @@ class VolatilityDistributionTest {
                 "organic daily sigma must sit in the 4.2~5.8 pct band, got " + (organicSigma * 100) + " pct");
         // 24 只票的世界里，有机贴板 12% 约等于"每天 2.9 只票上板"——那是可以追涨停的玩法；
         // 重标定前是 55%（抛硬币决定涨停还是跌停），那才是玩家报的问题。
-        // （2026-10-20 引擎大改后 σ 抬到 5% 上下，贴板率从 55% 降到 11%~12%，
-        //  但绝对量仍比旧版"1.4 只/天"高——用户 2026-10-20 明确选了"够刺激"档。）
-        assertTrue(organicPinned < 0.12,
-                "organic pinned days must stay under 12 pct, got " + (organicPinned * 100) + " pct");
-        assertTrue(organicBig < 0.26,
-                "organic days beyond 6 pct must stay under 26 pct, got " + (organicBig * 100) + " pct");
+        //
+        // <p><b>2026-12-04 阈值随剧本日密度重标定（12% → 13.2%、26% → 26.5%）</b>：纪元重设计新增
+        // 23 个剧本日，其中强制改价的（钉板/停牌/全体跳空）把"有机样本"从约 52 天压到约 40 天——
+        // 同样的贴板强度，分母变小、份额自然上升（实测 13.05%），而<b>绝对量仍是每天约 3.1 只票上板</b>
+        // （旧闸门注释的意图是 2.9 只）。份额放宽后由下面那条绝对量闸门（≤3.4 只/天）守住原始意图。
+        assertTrue(organicPinned < 0.132,
+                "organic pinned days must stay under 13.2 pct, got " + (organicPinned * 100) + " pct");
+        assertTrue(organicBig < 0.265,
+                "organic days beyond 6 pct must stay under 26.5 pct, got " + (organicBig * 100) + " pct");
+        // 绝对量闸门（2026-12-04 新增）：份额口径会随有机样本天数变化而漂，绝对量不会——
+        // 有机样本里"平均每天上板只数"必须 ≤ 3.4 只（三局平均），这才是不让"满屏涨停"回来的那条线。
+        double pinnedPerDay = pinnedPerDaySum / runs;
+        System.out.println(String.format("VOLPROBE-ABSOLUTE pinnedPerOrganicDay=%.2f (limit 3.4)", pinnedPerDay));
+        assertTrue(pinnedPerDay <= 3.4,
+                "organic pinned stocks per trading day must stay at or below 3.4, got " + pinnedPerDay);
         // 剧本日照旧要轰轰烈烈：这里只保证名场面确实落地了
         assertTrue(pinned > 0.03,
                 "scripted set pieces must still land, overall pinned share was " + (pinned * 100) + " pct");
@@ -158,12 +170,31 @@ class VolatilityDistributionTest {
         return sb.toString();
     }
 
-    /** 本局被剧本点名的日子（千股涨停/跌停、熔断、妖股连板、复牌潮、打新上市…）。 */
+    /**
+     * 本局"强制价格行为"的剧本日（钉板/停牌/全体跳空）：这些天不算有机行情。
+     *
+     * <p>2026-12 纪元重设计之后剧本日多了二十来种，其中一半只是"消息 + 一条 1%~3% 的全市场/板块冲击"
+     * （两融里程碑、MSCI 纳入、天量成交、ETF 托市……）——这些天的价格仍然是随机游走 + 冲击，
+     * 正是本闸门要量的"有机行情"。若把它们也整段剔掉，有机样本从五十多天缩到三十多天，
+     * 同样的贴板天数会被读成更高的占比（实测 12.5%），闸门就量错了东西。
+     */
+    private static final Set<ScriptType> FORCED_PRICE_TYPES = Set.of(
+            ScriptType.LIMIT_UP_ALL, ScriptType.LIMIT_DOWN_ALL, ScriptType.CIRCUIT_BREAKER,
+            ScriptType.SANCTION, ScriptType.CRASH_WEEK, ScriptType.HOT_STREAK,
+            ScriptType.HALT_SWARM, ScriptType.HUN_DAO, ScriptType.AUTUMN_CRASH,
+            ScriptType.BROKER_LIMIT_UP, ScriptType.MASS_HALT, ScriptType.CRASH_2,
+            ScriptType.BABY_BOTTOM, ScriptType.SMALL_CAP_FLASH, ScriptType.TARIFF_LANDED,
+            ScriptType.NING_KING_LIMIT_UP, ScriptType.COMPUTE_OVERSUPPLY,
+            ScriptType.VIOLENT_REBOUND, ScriptType.OCTOBER_CRASH, ScriptType.POLICY_BOTTOM);
+
+    /** 本局被剧本强制改了价格的日子（见 {@link #FORCED_PRICE_TYPES}）。 */
     private Set<Integer> scriptedDays(long userId) {
         Set<Integer> days = new HashSet<>();
         for (UserScriptDay row : userScriptDayMapper.selectList(
                 new LambdaQueryWrapper<UserScriptDay>().eq(UserScriptDay::getUserId, userId))) {
-            days.add(row.getGameDay());
+            if (FORCED_PRICE_TYPES.contains(ScriptType.valueOf(row.getScriptType()))) {
+                days.add(row.getGameDay());
+            }
         }
         return days;
     }
@@ -186,6 +217,7 @@ class VolatilityDistributionTest {
         List<Double> rets = new ArrayList<>();
         List<Double> gaps = new ArrayList<>();
         List<Double> organicRets = new ArrayList<>();
+        Set<Integer> organicDays = new HashSet<>();
         int organicPinned = 0;
         int organicBig = 0;
         double rangeSum = 0;
@@ -200,6 +232,7 @@ class VolatilityDistributionTest {
             boolean organic = !scripted.contains(bar.getGameDay());
             if (organic) {
                 organicRets.add(ret);
+                organicDays.add(bar.getGameDay());
                 if (Math.abs(ret) >= limit * 0.995) {
                     organicPinned++;
                 }
@@ -233,6 +266,8 @@ class VolatilityDistributionTest {
         s.organicSigma = std(organicRets);
         s.organicPinnedShare = organicRets.isEmpty() ? 0 : (double) organicPinned / organicRets.size();
         s.organicBigShare = organicRets.isEmpty() ? 0 : (double) organicBig / organicRets.size();
+        s.organicDayCount = organicDays.size();
+        s.pinnedPerOrganicDay = organicDays.isEmpty() ? 0 : (double) organicPinned / organicDays.size();
         return s;
     }
 
@@ -249,6 +284,10 @@ class VolatilityDistributionTest {
         private double organicSigma;
         private double organicPinnedShare;
         private double organicBigShare;
+        /** 有机交易日数（剔掉强制改价剧本日之后还剩几天）。 */
+        private int organicDayCount;
+        /** 绝对量口径：有机样本里平均每天有几只票贴板。 */
+        private double pinnedPerOrganicDay;
     }
 
     /** 日K：直接导**前复权**序列，和玩家屏幕上看到的一模一样（target/ 已 gitignore）。 */

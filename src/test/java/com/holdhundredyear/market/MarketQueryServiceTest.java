@@ -7,6 +7,7 @@ import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.game.constants.PreHistoryDefs;
 import com.holdhundredyear.game.model.dto.DailySummaryDTO;
 import com.holdhundredyear.game.model.dto.EquityCurveDTO;
+import com.holdhundredyear.game.model.dto.HistoryStatsDTO;
 import com.holdhundredyear.game.model.dto.IndexPointDTO;
 import com.holdhundredyear.game.model.dto.IntradayPointDTO;
 import com.holdhundredyear.game.model.dto.KlinePointDTO;
@@ -300,6 +301,61 @@ class MarketQueryServiceTest {
         assertEquals(100000.0, day0.getNetAsset(), 1e-6, "day 0 net asset is the initial balance");
         assertEquals(1000.0, day0.getIndexValue(), 1e-9, "day 0 index is the base index");
         assertEquals(2, curve.getPoints().get(2).getGameDay());
+    }
+
+    // ---- 附录 A.6：跨存档历史战绩 ----
+
+    @Test
+    void historyAggregatesExcessWinRateAndDrawdownAcrossSaves() {
+        long beat = worldSeeder.seedUser("mq_hist_beat", BCRYPT_HASH);
+        long lag = worldSeeder.seedUser("mq_hist_lag", BCRYPT_HASH);
+        long fresh = worldSeeder.seedUser("mq_hist_fresh", BCRYPT_HASH);
+        // 跨存档聚合会把库里所有存档都算进去：清空快照表（方法级事务会回滚），断言只取决于这三份
+        userDailySnapshotMapper.delete(new LambdaQueryWrapper<UserDailySnapshot>());
+        insertSnapshot(beat, 0, "100000.00", 1000.0);
+        insertSnapshot(beat, 1, "120000.00", 1100.0);
+        insertSnapshot(lag, 0, "100000.00", 1000.0);
+        insertSnapshot(lag, 1, "120000.00", 1000.0);
+        insertSnapshot(lag, 2, "90000.00", 1050.0);
+        insertSnapshot(fresh, 0, "100000.00", 1000.0);
+
+        HistoryStatsDTO history = marketQueryService.history();
+
+        assertEquals(10.0, history.getBestExcessPct(), 1e-6,
+                "beat: +20% net asset against +10% index is +10% excess");
+        assertEquals(-2.5, history.getAvgExcessPct(), 1e-6,
+                "lag: -10% against +5% index is -15% excess, averaged with +10%");
+        assertEquals(50.0, history.getWinRatePct(), 1e-6,
+                "one of the two played saves beat the index; the never-started one is not counted");
+        assertEquals(25.0, history.getMaxDrawdownPct(), 1e-6,
+                "120000 → 90000 is the deepest peak-to-trough drawdown");
+    }
+
+    @Test
+    void historyIsAllZeroWhenNoSaveHasPlayedADay() {
+        long userId = worldSeeder.seedUser("mq_hist_none", BCRYPT_HASH);
+        userDailySnapshotMapper.delete(new LambdaQueryWrapper<UserDailySnapshot>());
+        insertSnapshot(userId, 0, "100000.00", 1000.0);
+
+        HistoryStatsDTO history = marketQueryService.history();
+
+        assertEquals(0.0, history.getBestExcessPct(), 1e-9);
+        assertEquals(0.0, history.getAvgExcessPct(), 1e-9);
+        assertEquals(0.0, history.getWinRatePct(), 1e-9);
+        assertEquals(0.0, history.getMaxDrawdownPct(), 1e-9);
+    }
+
+    /** 直接落一条快照（只给净资产与指数点位，其余列走库默认值）。 */
+    private void insertSnapshot(long userId, int gameDay, String netAsset, double indexValue) {
+        UserDailySnapshot snapshot = new UserDailySnapshot();
+        snapshot.setUserId(userId);
+        snapshot.setGameDay(gameDay);
+        snapshot.setCash(new BigDecimal(netAsset));
+        snapshot.setMarketValue(BigDecimal.ZERO);
+        snapshot.setDebt(BigDecimal.ZERO);
+        snapshot.setNetAsset(new BigDecimal(netAsset));
+        snapshot.setIndexValue(indexValue);
+        userDailySnapshotMapper.insert(snapshot);
     }
 
     @Test

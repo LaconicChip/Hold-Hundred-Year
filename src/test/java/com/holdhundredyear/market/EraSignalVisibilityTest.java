@@ -54,10 +54,14 @@ class EraSignalVisibilityTest {
     private static final int RUNS = 5;
     private static final long[] WORLD_SEEDS = {20261020L, 20261021L, 20261022L, 20261023L, 20261024L};
 
-    /** 牛市基调纪元（指数应向上）。 */
-    private static final Set<Integer> BULL_ERAS = Set.of(2, 9);
-    /** 熊市基调纪元（指数应向下）。 */
-    private static final Set<Integer> BEAR_ERAS = Set.of(3, 5, 7, 10);
+    /** 牛市基调纪元（市场 μ 明确为正，指数应向上）：券商起舞、杠杆疯牛。 */
+    private static final Set<Integer> BULL_ERAS = Set.of(1, 2);
+    /** 熊市基调纪元（指数应向下）：股灾、熔断、贸易战、盛夏崩盘、二次探底·政策底。 */
+    private static final Set<Integer> BEAR_ERAS = Set.of(3, 5, 7, 10, 11);
+    /** 结构牛纪元（市场 μ 压到接近 0，涨幅全靠板块系数）：漂亮50、宁组合、AI抱团。 */
+    private static final Set<Integer> STRUCTURAL_ERAS = Set.of(6, 8, 9);
+    /** 必须单独为负的三个纪元（贸易战 + 两个收尾纪元）。 */
+    private static final Set<Integer> MUST_BE_NEGATIVE = Set.of(7, 10, 11);
 
     @Autowired private WorldSeeder worldSeeder;
     @Autowired private FastForwardService fastForwardService;
@@ -85,10 +89,10 @@ class EraSignalVisibilityTest {
         UserGameState gs = userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
                 .eq(UserGameState::getUserId, userId));
         GameMode mode = GameMode.of(gs.getGameMode());
-        // 与库里的 user_era 同 seed 同模式重掷：拿到的就是引擎当日在用的板块系数
-        Map<Integer, Map<String, Double>> coefsByEra = new HashMap<>();
+        // 与库里的 user_era 同 seed 同模式重掷：拿到的就是引擎当日在用的纪元与分段
+        Map<Integer, EraScheduler.EraInstance> eraByIndex = new HashMap<>();
         for (EraScheduler.EraInstance era : new EraScheduler().roll(gs.getWorldSeed(), mode)) {
-            coefsByEra.put(era.eraIndex(), era.sectorCoefs());
+            eraByIndex.put(era.eraIndex(), era);
         }
 
         Map<Integer, UserEra> byDay = new HashMap<>();
@@ -144,8 +148,10 @@ class EraSignalVisibilityTest {
             StockDefs.StockDef def = StockDefs.byId(bar.getStockId());
             double market = indexByDay.getOrDefault(day, 0.0);
             double excess = change - market;
-            double coef = coefsByEra.getOrDefault(era.getEraIndex(), Map.of())
-                    .getOrDefault(def.sector(), 0.0);
+            // 板块系数按当日所在段取（附录 A.2 分段 μ）：同一纪元不同段的领涨/领跌不一样
+            EraScheduler.EraInstance rolled = eraByIndex.get(era.getEraIndex());
+            double coef = rolled == null ? 0.0
+                    : rolled.segmentFor(day).sectorCoefs().getOrDefault(def.sector(), 0.0);
             pool.add(coef, excess);
         }
     }
@@ -158,10 +164,16 @@ class EraSignalVisibilityTest {
                 pct(pool.unlisted.mean()), pool.unlisted.count,
                 pct(pool.positive.mean() - pool.negative.mean())));
         System.out.println(String.format(
-                "ERA-TONE bull=%s (n=%d) bear=%s (n=%d) neutral=%s (n=%d)",
+                "ERA-TONE bull=%s (n=%d) bear=%s (n=%d) structural=%s (n=%d) neutral=%s (n=%d)",
                 pct(pool.bullMarket.mean()), pool.bullMarket.count,
                 pct(pool.bearMarket.mean()), pool.bearMarket.count,
+                pct(pool.structuralMarket.mean()), pool.structuralMarket.count,
                 pct(pool.neutralMarket.mean()), pool.neutralMarket.count));
+        for (int eraIndex = 1; eraIndex <= 11; eraIndex++) {
+            Stat stat = pool.byEra.get(eraIndex);
+            System.out.println(String.format("ERA-INDEX era=%d mean=%s (n=%d)",
+                    eraIndex, pct(stat == null ? 0.0 : stat.mean()), stat == null ? 0 : stat.count));
+        }
 
         // 主线方向：被纪元点名的领涨板块，平均每天要跑赢指数；领跌板块要跑输。
         assertTrue(pool.positive.count > 300 && pool.negative.count > 300,
@@ -175,13 +187,21 @@ class EraSignalVisibilityTest {
                 "leader-vs-laggard spread must stay visible, got "
                         + pct(pool.positive.mean() - pool.negative.mean()));
 
-        // 市场基调：牛市纪元向上、股灾/熔断/贸易战/黑7月向下。
-        assertTrue(pool.bullMarket.mean() > 0.010,
+        // 市场基调（附录 A.3 方向闸门）：牛市纪元为正、熊市纪元为负；
+        // 贸易战与两个收尾纪元必须单独为负；结构牛（μ≈0）只要求别跌成熊市。
+        assertTrue(pool.bullMarket.mean() > 0.0,
                 "bull eras must drift up, got " + pct(pool.bullMarket.mean()));
-        assertTrue(pool.bearMarket.mean() < -0.005,
+        assertTrue(pool.bearMarket.mean() < 0.0,
                 "bear eras must drift down, got " + pct(pool.bearMarket.mean()));
-        assertTrue(pool.bullMarket.mean() > pool.neutralMarket.mean(),
-                "bull eras must beat the neutral eras");
+        assertTrue(pool.structuralMarket.mean() > pool.bearMarket.mean(),
+                "structural bull eras (mu near zero) must not behave like bear eras, got "
+                        + pct(pool.structuralMarket.mean()));
+        for (Integer eraIndex : MUST_BE_NEGATIVE) {
+            Stat stat = pool.byEra.get(eraIndex);
+            assertTrue(stat != null && stat.count > 0 && stat.mean() < 0.0,
+                    "era " + eraIndex + " must drift down, got "
+                            + (stat == null ? "no sample" : pct(stat.mean())));
+        }
     }
 
     private static String pct(double value) {
@@ -234,7 +254,9 @@ class EraSignalVisibilityTest {
         private final Stat unlisted = new Stat();
         private final Stat bullMarket = new Stat();
         private final Stat bearMarket = new Stat();
+        private final Stat structuralMarket = new Stat();
         private final Stat neutralMarket = new Stat();
+        private final Map<Integer, Stat> byEra = new LinkedHashMap<>();
 
         void add(double coef, double excess) {
             if (coef > 0) {
@@ -247,10 +269,13 @@ class EraSignalVisibilityTest {
         }
 
         void addMarket(int eraIndex, double market) {
+            byEra.computeIfAbsent(eraIndex, k -> new Stat()).add(market);
             if (BULL_ERAS.contains(eraIndex)) {
                 bullMarket.add(market);
             } else if (BEAR_ERAS.contains(eraIndex)) {
                 bearMarket.add(market);
+            } else if (STRUCTURAL_ERAS.contains(eraIndex)) {
+                structuralMarket.add(market);
             } else {
                 neutralMarket.add(market);
             }

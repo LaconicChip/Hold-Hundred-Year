@@ -16,6 +16,7 @@ import com.holdhundredyear.market.mapper.TradeRecordMapper;
 import com.holdhundredyear.market.mapper.UserDailySnapshotMapper;
 import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
+import com.holdhundredyear.world.EraScheduler;
 import com.holdhundredyear.world.WorldRandom;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Service;
@@ -31,19 +32,42 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * NPC 行情服务（Task 8.4，spec §7.7）：每日收盘时为当日快照生成 NPC 资产 JSON
+ * NPC 行情服务（Task 8.4，spec §7.7 + 附录 A.6）：每日收盘时为当日快照生成 NPC 资产 JSON
  * （收益 = beta×rMkt + 风格漂移 + seeded 噪声，可复现）+ 触发 NPC 角色线消息。
  * 消息统一来源 "NPC"、type "NOTIFY"，经 user_message 落库。
+ *
+ * <p>附录 A.6 的口径：<b>画像有输有赢</b>。日收益除了跟行情（beta×rMkt），还跟<b>当前纪元方向</b>挂钩——
+ * 熊市纪元（μ&lt;0）里散户要额外失血（杠杆利息、追涨杀跌的割肉损耗，β 越高失血越重），
+ * 资产自历史峰值回撤到 {@link #WIPEOUT_DRAWDOWN} 就"天台排队中/已销户"并定格；牛市里没有这笔失血，
+ * 赚钱全靠行情。全程走 {@link WorldRandom}（盐 {@code "npc"+day}），同种子同结果。
  *
  * <p>由 {@link com.holdhundredyear.market.SettlementService#settle} 在每个 insertSnapshot
  * 前调用；本方法只返回 JSON 字符串并顺带写角色线消息，快照落库由调用方负责。
  *
- * <p>@玩家事件每日至多 1 条，用进程内 Set(userId,day) 去重，{@link #clearUserState} 供重开清理。
+ * <p>@玩家事件每日至多 1 条，用进程内 Set(userId,day) 去重，{@link #clearUserState} 供删档清理。
  */
 @Service
 public class NpcService {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+
+    /** NPC 初始本金：与玩家同为 10 万（排行榜的收益率按它算）。 */
+    static final double INITIAL_ASSET = 100000.0;
+
+    /**
+     * 熊市每日失血比例（按 β 加权后再乘）：散户在熊市里除了跟着大盘跌，还要付杠杆利息、
+     * 反复割肉再追。牛市不加分——想赚钱只能靠行情本身。
+     */
+    static final double BEAR_BLEED = 0.012;
+
+    /**
+     * 出清线：熊市纪元里资产自<b>历史峰值</b>回撤达到这个比例，NPC 就"天台排队中/已销户"，
+     * 资产定格在那个值不再演进（销户了就不会再回来）。
+     */
+    static final double WIPEOUT_DRAWDOWN = 0.35;
+
+    /** 在市状态（排行榜行 status 字段的"还在玩"取值）。 */
+    private static final String ACTIVE = "ACTIVE";
 
     /** 张大妈荐股每日触发概率（其余天不荐股，防每日常发）。 */
     private static final double CHATTER_PROB = 0.45;
@@ -75,30 +99,42 @@ public class NpcService {
 
     /**
      * 生成当日 NPC 资产 JSON（顺序=NpcDefs.ALL）并顺带触发本日角色线消息。
-     * 前一交易日（day-1）快照 npc_assets_json 缺失时按基期（每 code asset=100000、ACTIVE）。
-     * 黑7月中 withdrawInBlackJuly 的 NPC 资产定格在上一次值并标记状态，其余正常演进。
+     * 历史快照里没有该 code 的记录时按基期（asset=100000、ACTIVE）；已出局的 NPC 资产定格、状态带下去。
+     * 黑7月中 withdrawInBlackJuly 的 NPC 资产定格在上一次值并标记状态，其余正常演进；
+     * 熊市纪元里按 {@link #BEAR_BLEED} 额外失血，回撤到 {@link #WIPEOUT_DRAWDOWN} 即出局并定格。
      * 只返回 JSON 字符串，不落库（落库由 SettlementService.insertSnapshot 负责）。
      */
     public String dailyAssetsJson(long userId, int day, UserGameState gs, QuoteBoard board, double rMkt) {
         Random rng = WorldRandom.of(gs.getWorldSeed(), "npc" + day);
-        Map<String, Double> prev = readPrevAssets(userId, day);
-        boolean blackJuly = board.getCurrentEra() != null
-                && board.getCurrentEra().code() == EraCode.BLACK_JULY;
+        Map<String, NpcPrev> prev = readPrevStates(userId, day);
+        EraScheduler.EraInstance era = board.getCurrentEra();
+        boolean blackJuly = era != null && era.code() == EraCode.SUMMER_CRASH;
+        // 熊市判定看当日所在段的 μ（附录 A.2 分段 μ）：二次探底后半段是反弹，不该再让 NPC 失血
+        boolean bear = era != null && era.segmentFor(day).muMkt() < 0;
 
         List<Map<String, Object>> npcs = new ArrayList<>(NpcDefs.ALL.size());
         for (NpcDefs.Npc npc : NpcDefs.ALL) {
             NpcDefs.NpcConfig config = NpcDefs.CONFIG.get(npc.code());
-            double prevAsset = prev.getOrDefault(npc.code(), 100000.0);
+            NpcPrev before = prev.get(npc.code());
+            double prevAsset = before == null ? INITIAL_ASSET : before.asset();
+            double peak = before == null ? prevAsset : before.peak();
             double asset;
             String status;
-            if (config.withdrawInBlackJuly() && blackJuly) {
+            if (before != null && !ACTIVE.equals(before.status())) {
+                // 已经天台/销户：资产定格在上一次的值，状态原样带下去（销户了就不再回来）
+                asset = prevAsset;
+                status = before.status();
+            } else if (config.withdrawInBlackJuly() && blackJuly) {
                 // 黑7月销户：资产定格在上一次值，状态标记为销户/排队
                 asset = prevAsset;
                 status = blackJulyWithdraw(npc.code(), true);
             } else {
                 asset = nextAsset(prevAsset, config.beta(), config.driftMean(),
-                        config.styleVol(), rMkt, rng);
+                        config.styleVol(), rMkt, rng) * (1 + eraBleed(bear, config.beta()));
                 status = "ACTIVE";
+                if (bear && asset <= peak * (1 - WIPEOUT_DRAWDOWN)) {
+                    status = wipeoutStatus(npc.code());
+                }
             }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("code", npc.code());
@@ -115,7 +151,7 @@ public class NpcService {
         return MAPPER.writeValueAsString(npcs);
     }
 
-    /** 重开/登出时清除该 userId 的 @玩家消息当日去重记录。 */
+    /** 删档/离开存档时清除该 userId 的 @玩家消息当日去重记录。 */
     public void clearUserState(long userId) {
         playerMsgDays.remove(userId);
     }
@@ -126,6 +162,22 @@ public class NpcService {
     static double nextAsset(double prev, double beta, double driftMean, double styleVol,
                             double rMkt, Random rng) {
         return prev * (1 + beta * rMkt + driftMean + styleVol * rng.nextGaussian());
+    }
+
+    /**
+     * 纪元方向的额外失血（附录 A.6）：熊市纪元里散户每天多亏一笔，按 β 加权——
+     * 高杠杆、追涨杀跌的失血最重，定投/吃息这类低 β 的几乎不受影响；牛市与中性纪元返回 0。
+     */
+    static double eraBleed(boolean bear, double beta) {
+        if (!bear) {
+            return 0.0;
+        }
+        return -BEAR_BLEED * Math.max(0.2, beta - 0.4);
+    }
+
+    /** 出清状态：高杠杆的老王"天台排队中"，其余"已销户"。 */
+    static String wipeoutStatus(String code) {
+        return "LAOWANG".equals(code) ? "天台排队中" : "已销户";
     }
 
     /** 张大妈荐股反指：65% 概率后续走弱。 */
@@ -268,21 +320,39 @@ public class NpcService {
 
     // ---- 数据读取 ----
 
-    /** 读前一交易日（day-1）快照的 NPC 资产 JSON，解析为 code → asset；缺失返回空 Map。 */
-    private Map<String, Double> readPrevAssets(long userId, int day) {
-        UserDailySnapshot prev = userDailySnapshotMapper.selectOne(
+    /** 上一交易日的 NPC 状态：最近一次资产、历史峰值、状态（峰值要跨全剧看，所以读全部历史快照）。 */
+    private record NpcPrev(double asset, double peak, String status) {
+    }
+
+    /**
+     * 读 day 之前全部快照的 NPC 资产 JSON，按 code 归并为"最近资产 + 历史峰值 + 最近状态"；
+     * 一份快照都没有（或都没有 NPC JSON）时返回空 Map，调用方按基期 10 万处理。
+     *
+     * <p>为什么不只读 day-1：出清线看的是<b>自历史峰值的回撤</b>，而峰值可能出现在好几年前
+     * 的牛市里；峰值不落库（npc_assets_json 只有 code/name/asset/status 四个字段，
+     * {@code WorldSeederTest} 钉死了这个形状），所以每次从快照序列重算——一局最多 73 行，代价可忽略。
+     */
+    private Map<String, NpcPrev> readPrevStates(long userId, int day) {
+        List<UserDailySnapshot> snapshots = userDailySnapshotMapper.selectList(
                 new LambdaQueryWrapper<UserDailySnapshot>()
                         .eq(UserDailySnapshot::getUserId, userId)
-                        .eq(UserDailySnapshot::getGameDay, day - 1));
-        Map<String, Double> assets = new LinkedHashMap<>();
-        if (prev == null || prev.getNpcAssetsJson() == null || prev.getNpcAssetsJson().isBlank()) {
-            return assets;
+                        .lt(UserDailySnapshot::getGameDay, day)
+                        .orderByAsc(UserDailySnapshot::getGameDay));
+        Map<String, NpcPrev> states = new LinkedHashMap<>();
+        for (UserDailySnapshot snapshot : snapshots) {
+            if (snapshot.getNpcAssetsJson() == null || snapshot.getNpcAssetsJson().isBlank()) {
+                continue;
+            }
+            for (JsonNode node : MAPPER.readTree(snapshot.getNpcAssetsJson())) {
+                String code = node.get("code").asString();
+                double asset = node.get("asset").asDouble();
+                String status = node.has("status") ? node.get("status").asString() : ACTIVE;
+                NpcPrev before = states.get(code);
+                double peak = before == null ? asset : Math.max(before.peak(), asset);
+                states.put(code, new NpcPrev(asset, peak, status));
+            }
         }
-        JsonNode arr = MAPPER.readTree(prev.getNpcAssetsJson());
-        for (JsonNode node : arr) {
-            assets.put(node.get("code").asString(), node.get("asset").asDouble());
-        }
-        return assets;
+        return states;
     }
 
     /** NPC 角色线消息落库（source=NPC，字段惯例统一在 {@link NotifyPublisher}）。 */

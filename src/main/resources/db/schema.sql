@@ -1,14 +1,16 @@
 -- 《你持有一百年看看》schema v1 (16 tables)
 -- 2026-10-25：价格类列 2 位小数 → 3 位（ETF 按 0.001 报价；股票仍按 2 位展示）
+-- 2026-12-04：sys_user.username 不再唯一（存档重命名允许同名，spec 附录 A.6）
 
 CREATE TABLE IF NOT EXISTS sys_user (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    username VARCHAR(50) NOT NULL UNIQUE,
+    username VARCHAR(50) NOT NULL,
     password VARCHAR(100) NOT NULL,
     balance DECIMAL(12,2) NOT NULL,
     debt DECIMAL(12,2) NOT NULL,
     shark_debt DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS stock_info (

@@ -8,6 +8,7 @@ import com.holdhundredyear.game.content.MarketComments;
 import com.holdhundredyear.game.constants.StockDefs;
 import com.holdhundredyear.game.model.dto.DailySummaryDTO;
 import com.holdhundredyear.game.model.dto.EquityCurveDTO;
+import com.holdhundredyear.game.model.dto.HistoryStatsDTO;
 import com.holdhundredyear.game.model.dto.IndexPointDTO;
 import com.holdhundredyear.game.model.dto.IntradayPointDTO;
 import com.holdhundredyear.game.model.dto.KlinePointDTO;
@@ -103,7 +104,7 @@ public class MarketQueryService {
         UserEra era = eraForDay(userId, currentDay);
         if (era != null) {
             dto.setEraCode(era.getEraCode());
-            dto.setEraName(EraCode.valueOf(era.getEraCode()).getName());
+            dto.setEraName(EraCode.of(era.getEraCode()).getName());
         }
         dto.setTier(gameState.getTier());
         int liveTick = liveTickIndex(userId, gameState);
@@ -178,7 +179,7 @@ public class MarketQueryService {
         dto.setComment(comment(gameState.getWorldSeed(), day, dayReturnPct - indexDayPct));
 
         UserEra era = eraForDay(userId, day);
-        dto.setEraName(era != null ? EraCode.valueOf(era.getEraCode()).getName() : null);
+        dto.setEraName(era != null ? EraCode.of(era.getEraCode()).getName() : null);
         return dto;
     }
 
@@ -223,6 +224,75 @@ public class MarketQueryService {
         dto.setGameDay(snapshot.getGameDay());
         dto.setRows(rows);
         return dto;
+    }
+
+    /**
+     * 跨存档历史战绩（spec 附录 A.6，GET /api/leaderboard/history）：只给四个数。
+     *
+     * <p>口径：把全部存档的 user_daily_snapshot 按存档分组，每份存档取<b>最后一次结算</b>的快照算
+     * 超额收益（净资产收益率 − 指数涨幅，与终局 {@code excessReturnPct} 同一口径），回撤按该存档
+     * 净资产序列的"自峰值回撤"取最深。历史最佳 = 各存档超额的最大值、平均超额 = 算术平均、
+     * 胜率 = 超额 &gt; 0 的存档占比、最大回撤 = 各存档回撤里最深的一个。
+     *
+     * <p>只统计<b>至少结算过一天</b>（末次快照 game_day ≥ 1）的存档：新建还没开盘的存档只有播种时
+     * 写的第 0 天快照，超额恒为 0，把它算进胜率会把"跑赢指数的比例"稀释成假数字。
+     * 一份这样的存档都没有时四个数全为 0。
+     */
+    public HistoryStatsDTO history() {
+        List<UserDailySnapshot> snapshots = userDailySnapshotMapper.selectList(
+                new LambdaQueryWrapper<UserDailySnapshot>()
+                        .orderByAsc(UserDailySnapshot::getUserId)
+                        .orderByAsc(UserDailySnapshot::getGameDay));
+        Map<Long, List<UserDailySnapshot>> bySave = new LinkedHashMap<>();
+        for (UserDailySnapshot snapshot : snapshots) {
+            bySave.computeIfAbsent(snapshot.getUserId(), key -> new ArrayList<>()).add(snapshot);
+        }
+
+        double best = 0.0;
+        double sum = 0.0;
+        double worstDrawdown = 0.0;
+        int counted = 0;
+        int wins = 0;
+        for (List<UserDailySnapshot> series : bySave.values()) {
+            UserDailySnapshot last = series.get(series.size() - 1);
+            if (last.getGameDay() == null || last.getGameDay() < 1) {
+                continue;
+            }
+            double totalReturnPct = (last.getNetAsset().doubleValue()
+                    / GameConstants.INITIAL_BALANCE - 1) * 100;
+            double indexGainPct = (last.getIndexValue() / GameConstants.INITIAL_INDEX - 1) * 100;
+            double excessPct = totalReturnPct - indexGainPct;
+            best = counted == 0 ? excessPct : Math.max(best, excessPct);
+            sum += excessPct;
+            if (excessPct > 0) {
+                wins++;
+            }
+            worstDrawdown = Math.max(worstDrawdown, maxDrawdownPct(series));
+            counted++;
+        }
+
+        HistoryStatsDTO dto = new HistoryStatsDTO();
+        dto.setBestExcessPct(counted == 0 ? 0.0 : best);
+        dto.setAvgExcessPct(counted == 0 ? 0.0 : sum / counted);
+        dto.setWinRatePct(counted == 0 ? 0.0 : wins * 100.0 / counted);
+        dto.setMaxDrawdownPct(worstDrawdown);
+        return dto;
+    }
+
+    /** 一份存档的净资产最大回撤（%，正数）：按 game_day 升序扫峰值，量"峰值 → 之后最低点"。 */
+    private static double maxDrawdownPct(List<UserDailySnapshot> series) {
+        double peak = 0.0;
+        double drawdown = 0.0;
+        for (UserDailySnapshot snapshot : series) {
+            double netAsset = snapshot.getNetAsset().doubleValue();
+            if (netAsset > peak) {
+                peak = netAsset;
+            }
+            if (peak > 0) {
+                drawdown = Math.max(drawdown, (peak - netAsset) / peak * 100);
+            }
+        }
+        return drawdown;
     }
 
     /** 资产 vs 指数曲线：game_day 0..最新结算日快照升序映射；全无快照抛 NOT_FOUND。 */

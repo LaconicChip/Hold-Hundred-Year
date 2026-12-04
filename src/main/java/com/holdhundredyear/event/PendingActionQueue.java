@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 按 userId 保存"到期待结算"的事件动作。
  *
  * <p>入队时已把文案/参数/真伪值全部预填，flush 阶段零掷骰；不持久化——重启即丢
- * （spec 授权，followup 不了了之），重开一局由 {@code GameEndService} 调
+ * （spec 授权，followup 不了了之），删档由 {@code GameEndService} 调
  * {@link #clear} 清理。
  */
 @Component

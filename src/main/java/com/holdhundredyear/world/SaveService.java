@@ -17,7 +17,6 @@ import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.ws.WsSessionRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -29,7 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 存档架：这一版没有账号系统，入口页只做四件事——列存档、建存档、进存档、删存档。
+ * 存档架：这一版没有账号系统，入口页只做五件事——列存档、建存档、进存档、改名、删存档。
  *
  * <p>为什么仍以 {@code sys_user} 一行代表一份存档：整套游戏数据（持仓、行情状态、快照、
  * 日K、消息…）都以 user_id 为键，引擎与结算不关心玩家是怎么进来的。所以"存档"就是
@@ -46,6 +45,9 @@ public class SaveService {
 
     /** 自动存档名的前缀：玩家在入口页看到的就是"存档 1 / 存档 2…"。 */
     static final String NAME_PREFIX = "存档 ";
+
+    /** 存档名的长度上限（去首尾空格后）：够写一句话，又不至于把存档架挤成两行。 */
+    static final int NAME_MAX_LENGTH = 24;
 
     private final SysUserMapper sysUserMapper;
     private final UserGameStateMapper userGameStateMapper;
@@ -95,20 +97,13 @@ public class SaveService {
      * 落地后第 1 天的状态栏仍有模式选择器（一局一选的既有约定）。
      */
     public Map<String, Object> create(GameMode mode) {
-        // 局域网里两个人同时点"新建"可能撞同一个自动名：唯一索引兜底，撞了就换下一个编号重试。
-        for (int attempt = 0; attempt < 3; attempt++) {
-            String name = nextName();
-            try {
-                long userId = worldSeeder.seedUser(name, unusablePassword(),
-                        mode == null ? GameMode.STANDARD : mode);
-                SysUser user = sysUserMapper.selectById(userId);
-                log.info("save created (userId={}, name={})", userId, name);
-                return session(user);
-            } catch (DuplicateKeyException e) {
-                log.info("save name {} was taken concurrently, retrying", name);
-            }
-        }
-        throw new BizException(ErrorCode.INTERNAL_ERROR);
+        // 存档名不再是唯一列（允许同名），自动名撞车也不用重试——nextName 只负责"挑一个还没人用的编号"。
+        String name = nextName();
+        long userId = worldSeeder.seedUser(name, unusablePassword(),
+                mode == null ? GameMode.STANDARD : mode);
+        SysUser user = sysUserMapper.selectById(userId);
+        log.info("save created (userId={}, name={})", userId, name);
+        return session(user);
     }
 
     /** 进入一份存档：签发令牌。存档不存在时报 NOT_FOUND。 */
@@ -118,6 +113,27 @@ public class SaveService {
             throw new BizException(ErrorCode.NOT_FOUND);
         }
         return session(user);
+    }
+
+    /**
+     * 存档重命名（spec 附录 A.6）：只改 {@code sys_user.username} 这一个字段，存档名在别处没有副本。
+     *
+     * <p>口径：先去首尾空格，再按 1~24 个字符校验（空名、超长一律 PARAM_ERROR）；存档不存在报
+     * NOT_FOUND。<b>允许同名</b>——存档架上两份存档叫同一个名字不影响任何引擎逻辑（整套数据都以
+     * user_id 为键），所以 {@code username} 不再是唯一列。
+     */
+    public void rename(long saveId, String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty() || name.length() > NAME_MAX_LENGTH) {
+            throw new BizException(ErrorCode.PARAM_ERROR);
+        }
+        SysUser user = sysUserMapper.selectById(saveId);
+        if (user == null) {
+            throw new BizException(ErrorCode.NOT_FOUND);
+        }
+        user.setUsername(name);
+        sysUserMapper.updateById(user);
+        log.info("save renamed (userId={}, name={})", saveId, name);
     }
 
     /** 删除一份存档：连同该存档的全部游戏数据一起清掉（不可恢复）。 */

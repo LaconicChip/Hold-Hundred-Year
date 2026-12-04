@@ -80,13 +80,13 @@ class EventSelector {
                 .toList();
     }
 
-    /** 第 1 天首掷的牛市前夜骨架：纪元固定为 BULL_START，按骨架权重抽取。 */
+    /** 第 1 天首掷的牛市前夜骨架：纪元固定为券商起舞（纪元 1），按骨架权重抽取。 */
     static EventSkeleton pickBullPrelude(Random rng) {
         List<EventSkeleton> pool = bullPreludePool();
         if (pool.isEmpty()) {
             throw new IllegalStateException("bull prelude pool is empty");
         }
-        return pickSkeleton(pool, EnumSet.of(EraCode.BULL_START), rng);
+        return pickSkeleton(pool, EnumSet.of(EraCode.BROKER_DANCE), rng);
     }
 
     /** 权重轮盘选骨架：先按纪元过滤（骨架 eras 为空=全纪元可用；allowed 为可用纪元集合）。 */

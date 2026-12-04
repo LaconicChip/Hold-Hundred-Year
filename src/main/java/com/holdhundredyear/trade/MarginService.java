@@ -3,8 +3,11 @@ package com.holdhundredyear.trade;
 import com.holdhundredyear.common.BizException;
 import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.event.NotifyPublisher;
+import com.holdhundredyear.game.constants.EraDefs;
 import com.holdhundredyear.game.constants.GameConstants;
 import com.holdhundredyear.game.model.dto.LoanResultDTO;
+import com.holdhundredyear.game.model.enums.EraCode;
+import com.holdhundredyear.game.model.enums.GameMode;
 import com.holdhundredyear.game.model.enums.MarketState;
 import com.holdhundredyear.market.QuoteBoardRegistry;
 import com.holdhundredyear.market.entity.LoanRecord;
@@ -21,6 +24,7 @@ import com.holdhundredyear.market.mapper.UserMessageMapper;
 import com.holdhundredyear.market.mapper.UserPositionMapper;
 import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
+import com.holdhundredyear.world.EraScheduler;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -170,15 +174,17 @@ public class MarginService {
             BigDecimal marketValue = marketValueOf(positions(userId), board);
             BigDecimal debt = debtOf(user);
             BigDecimal assets = user.getBalance().add(marketValue);
-            // 额度：融资余额 ≤ 净资产。高利贷余额只通过净资产间接影响，不直接从融资额度里扣
-            if (amount.compareTo(marginBorrowableOf(assets, debt, SharkService.sharkOf(user))) > 0) {
+            // 额度：融资余额 ≤ 净资产 × 当日纪元的杠杆上限（附录 A.1：杠杆疯牛 1.5、政策底 1.25）。
+            // 高利贷余额只通过净资产间接影响，不直接从融资额度里扣
+            if (amount.compareTo(marginBorrowableOf(assets, debt, SharkService.sharkOf(user),
+                    marginLeverageOf(gs))) > 0) {
                 throw new BizException(ErrorCode.MARGIN_EXCEED);
             }
             user.setBalance(user.getBalance().add(amount));
             user.setDebt(debt.add(amount));
             sysUserMapper.updateById(user);
             insertLoanRecord(userId, LOAN_TYPE_BORROW, amount, user.getDebt(), gs.getCurrentDay());
-            return result(user, marketValue);
+            return result(user, marketValue, gs);
         } finally {
             lock.unlock();
         }
@@ -203,7 +209,7 @@ public class MarginService {
             user.setDebt(debt.subtract(amount));
             sysUserMapper.updateById(user);
             insertLoanRecord(userId, LOAN_TYPE_REPAY, amount, user.getDebt(), gs.getCurrentDay());
-            return result(user, marketValueOf(positions(userId), board));
+            return result(user, marketValueOf(positions(userId), board), gs);
         } finally {
             lock.unlock();
         }
@@ -427,28 +433,56 @@ public class MarginService {
         tradeRecordMapper.insert(record);
     }
 
-    private LoanResultDTO result(SysUser user, BigDecimal marketValue) {
+    private LoanResultDTO result(SysUser user, BigDecimal marketValue, UserGameState gs) {
         BigDecimal debt = debtOf(user);
         LoanResultDTO result = new LoanResultDTO();
         result.setBalance(user.getBalance());
         result.setDebt(debt);
         result.setBorrowable(marginBorrowableOf(user.getBalance().add(marketValue), debt,
-                SharkService.sharkOf(user)));
+                SharkService.sharkOf(user), marginLeverageOf(gs)));
         return result;
     }
 
     /**
-     * 融资还能借多少，且不小于 0。规则是"融资余额不超过净资产"（净资产 = 现金 + 市值
+     * 融资还能借多少，且不小于 0。规则是"融资余额不超过净资产 × 杠杆上限"（净资产 = 现金 + 市值
      * − 融资债 − 高利贷余额）；借钱只是把现金和负债同额一起加、净资产不动，所以
-     * {@code 可借 = 净资产 − 融资债 = 现金 + 市值 − 融资债 × 2 − 高利贷余额}。
+     * {@code 可借 = 净资产 × 上限 − 融资债}。
      * 高利贷不直接扣融资额度：先借高利贷再融资，只要净资产还够，额度照样在
      * （高利贷的利息与亏损会通过净资产间接影响，这是真实风险，不是额度挤占）。
      * 公式只写这一处，借款校验与视图（含 /api/me/assets 的 borrowable）共用。
+     *
+     * @param limitRatio 杠杆上限：默认 1.0（融资负债 ≤ 净资产）；杠杆疯牛 1.5、政策底 1.25
+     *                   （见 {@link EraDefs#marginLeverageOf(EraCode)}）
      */
     public static BigDecimal marginBorrowableOf(BigDecimal assets, BigDecimal marginDebt, BigDecimal sharkDebt) {
+        return marginBorrowableOf(assets, marginDebt, sharkDebt, GameConstants.BORROW_LIMIT_RATIO);
+    }
+
+    /** 同上，杠杆上限由调用方给出（纪元专属机制）。 */
+    public static BigDecimal marginBorrowableOf(BigDecimal assets, BigDecimal marginDebt, BigDecimal sharkDebt,
+                                                double limitRatio) {
         BigDecimal netAsset = assets.subtract(marginDebt).subtract(sharkDebt);
-        BigDecimal limit = BigDecimal.valueOf(GameConstants.BORROW_LIMIT_RATIO);
+        BigDecimal limit = BigDecimal.valueOf(limitRatio);
         BigDecimal room = netAsset.multiply(limit).subtract(marginDebt);
         return room.signum() > 0 ? room.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+    }
+
+    /**
+     * 本局当日所属纪元的融资杠杆上限（附录 A.1）：按 world_seed + 本局模式重掷纪元表，
+     * 与引擎当日在用的纪元同源——不读行情板的 currentEra（重启恢复后它可能是 null，
+     * 借额度与显示就会对不上）。
+     */
+    public static double marginLeverageOf(UserGameState gs) {
+        if (gs == null) {
+            return GameConstants.BORROW_LIMIT_RATIO;
+        }
+        int day = gs.getCurrentDay();
+        for (EraScheduler.EraInstance era
+                : new EraScheduler().roll(gs.getWorldSeed(), GameMode.of(gs.getGameMode()))) {
+            if (era.startDay() <= day && day <= era.endDay()) {
+                return EraDefs.marginLeverageOf(era.code());
+            }
+        }
+        return GameConstants.BORROW_LIMIT_RATIO;
     }
 }

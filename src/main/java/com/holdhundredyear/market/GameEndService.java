@@ -1,14 +1,12 @@
 package com.holdhundredyear.market;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.holdhundredyear.common.BizException;
 import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.event.EventFactory;
 import com.holdhundredyear.event.NpcService;
 import com.holdhundredyear.game.constants.GameConstants;
 import com.holdhundredyear.game.model.dto.GameResultDTO;
-import com.holdhundredyear.game.model.enums.GameMode;
 import com.holdhundredyear.game.model.enums.MarketState;
 import com.holdhundredyear.market.entity.GameEvent;
 import com.holdhundredyear.market.entity.StockDailyBar;
@@ -42,7 +40,6 @@ import com.holdhundredyear.market.mapper.UserStockStateMapper;
 import com.holdhundredyear.market.mapper.UserTitleMapper;
 import com.holdhundredyear.trade.CorporateActionService;
 import com.holdhundredyear.trade.SharkService;
-import com.holdhundredyear.world.WorldSeeder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -53,19 +50,16 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 终局结算页与重开（Phase 7.2，spec §12 /api/game/result 与 /api/game/restart）。
+ * 终局结算页与删档（Phase 7.2，spec §12 /api/game/result 与存档架删除）。
  * result 只读无锁：终局快照（game_day = endDay 的 user_daily_snapshot）为唯一数据源，
  * 排行榜 NPC 行解析自其 npc_assets_json，玩家行以终局净资产追加、按资产降序。
- * restart 采用与 MarginService.borrow 相同的世界锁 + TransactionTemplate 锁内提交
- * 协议：事务内校验终局、逐表清空用户游戏数据、重置存档行与 game_state（含 null 字段
- * 须用 LambdaUpdateWrapper 显式 set，updateById 会跳过 null）、以新种子重播种世界；
- * 行情板缓存在事务提交后、锁内 evict，下次访问从重置后的落库行重建。
  *
- * <p>"再来一局"是<b>覆盖当前存档</b>（用户 2026-10-21 选定）：新开的一份请从存档架
- * "新建存档"走 {@code SaveService.create}，两者不混用。
+ * <p>「同档再来一局」已经删除（spec 附录 A.6）：终局后只有<b>新建存档</b>
+ * （{@code SaveService.create} 真新建一行、不覆盖旧档），本服务只剩两个入口——
+ * 只读的 {@link #result} 与清世界的 {@link #purgeSave}。两者共用
+ * {@link #clearGameData}，以后加"按用户"维度的新表只要改那一处。
  */
 @Service
 public class GameEndService {
@@ -88,7 +82,6 @@ public class GameEndService {
     private final GameEventMapper gameEventMapper;
     private final StockDailyBarMapper stockDailyBarMapper;
     private final QuoteBoardRegistry quoteBoardRegistry;
-    private final WorldSeeder worldSeeder;
     private final EventFactory eventFactory;
     private final NpcService npcService;
     private final CorporateActionService corporateActionService;
@@ -110,7 +103,6 @@ public class GameEndService {
                           StockDailyBarMapper stockDailyBarMapper,
                           UserSharkLoanMapper userSharkLoanMapper,
                           QuoteBoardRegistry quoteBoardRegistry,
-                          WorldSeeder worldSeeder,
                           EventFactory eventFactory,
                           NpcService npcService,
                           CorporateActionService corporateActionService,
@@ -131,7 +123,6 @@ public class GameEndService {
         this.stockDailyBarMapper = stockDailyBarMapper;
         this.userSharkLoanMapper = userSharkLoanMapper;
         this.quoteBoardRegistry = quoteBoardRegistry;
-        this.worldSeeder = worldSeeder;
         this.eventFactory = eventFactory;
         this.npcService = npcService;
         this.corporateActionService = corporateActionService;
@@ -187,90 +178,10 @@ public class GameEndService {
     }
 
     /**
-     * 终局重开：世界锁 + 锁内事务提交后 evict 行情板缓存。事务内校验终局（非终局抛
-     * GAME_NOT_FINISHED），按 userId 逐表清空游戏数据（持仓/股票状态/快照/消息/
-     * 融资流水/成交记录/纪元/剧本日/打新记录/称号/事件/高利贷台账），重置账户为初始资金 10 万、
-     * 负债 0，game_state 全字段重置回第 1 天 NOT_STARTED（null 字段显式 set），
-     * 最后以新种子重新播种世界。账号与密码保留。
-     */
-    /** 以本局原有模式重开一局。 */
-    public void restart(long userId) {
-        restart(userId, null);
-    }
-
-    /**
-     * 开新的一局，可同时选定这一局的模式（mode=null 表示沿用当前模式）。
-     * 模式是"一局一选"：终局后"再来一局"要能换，注册后还没开局也要能换。
-     */
-    public void restart(long userId, GameMode mode) {
-        restart(userId, mode, false);
-    }
-
-    /**
-     * 同上，但允许调用方指定"进行中也照开"。
-     *
-     * 只有存档架的"覆盖当前存档"路径用得上：玩家已经在前端确认过清空后果，此时
-     * "本局还没结束"不该成为拒绝理由——拒绝只会让他以为按钮坏了。常规的终局页
-     * "再来一局"仍走两参重载，进行中重开照旧报 GAME_NOT_FINISHED。
-     */
-    public void restart(long userId, GameMode mode, boolean allowInProgress) {
-        quoteBoardRegistry.worldLock(userId).lock();
-        try {
-            transactionTemplate.executeWithoutResult(status -> doRestart(userId, mode, allowInProgress));
-            quoteBoardRegistry.evict(userId);
-        } finally {
-            quoteBoardRegistry.worldLock(userId).unlock();
-        }
-    }
-
-    /** restart 事务体（世界锁内开启，提交先于锁释放与 evict）。 */
-    private void doRestart(long userId, GameMode mode, boolean allowInProgress) {
-        UserGameState gs = gameState(userId);
-        MarketState state = MarketState.valueOf(gs.getMarketState());
-        boolean finished = state == MarketState.FINISHED || state == MarketState.BANKRUPT;
-        // 终局后可重开；注册后从未开过局（第 1 天、零成交零持仓）也可以——那是"开局前选模式"
-        if (!allowInProgress && !finished && !untouchedNewRun(userId, gs)) {
-            throw new BizException(ErrorCode.GAME_NOT_FINISHED);
-        }
-        GameMode next = mode == null ? GameMode.of(gs.getGameMode()) : mode;
-        long newSeed = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
-
-        clearGameData(userId);
-
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null) {
-            throw new BizException(ErrorCode.NOT_FOUND);
-        }
-        user.setBalance(BigDecimal.valueOf(GameConstants.INITIAL_BALANCE));
-        user.setDebt(BigDecimal.valueOf(0.00));
-        user.setSharkDebt(BigDecimal.ZERO);
-        sysUserMapper.updateById(user);
-
-        // MyBatis-Plus updateById 跳过 null 字段，endReason/endDay/prevTotalAsset 必须显式 set null
-        userGameStateMapper.update(null, new LambdaUpdateWrapper<UserGameState>()
-                .eq(UserGameState::getUserId, userId)
-                .set(UserGameState::getCurrentDay, 1)
-                .set(UserGameState::getMarketState, "NOT_STARTED")
-                .set(UserGameState::getTickIndex, 0)
-                .set(UserGameState::getWorldSeed, newSeed)
-                .set(UserGameState::getIndexValue, 1000.0)
-                .set(UserGameState::getPrevIndex, 1000.0)
-                .set(UserGameState::getGameMode, next.name())
-                .set(UserGameState::getPrevTotalAsset, null)
-                .set(UserGameState::getVolRegime, "NORMAL")
-                .set(UserGameState::getTier, "RETAIL")
-                .set(UserGameState::getEndReason, null)
-                .set(UserGameState::getEndDay, null));
-
-        worldSeeder.seedWorld(userId, newSeed);
-    }
-
-    /**
      * 删除一份存档：世界锁 + 锁内事务清掉该 userId 的全部游戏数据与账户行。
      *
-     * <p>与 restart 的区别只有最后一步：restart 清空后重新播种，delete 连 {@code sys_user}
-     * 一起删掉，存档架上不再有这一份。两者共用 {@link #clearGameData}，以后加"按用户"维度的
-     * 新表只要改那一处。
+     * <p>清世界与删档共用 {@link #clearGameData}；{@code user_game_state} 不放进去，因为它是
+     * 存档自己的世界时钟，删档时必须连它一起删，否则会留下一条指向已不存在账户的孤儿行。
      */
     public void purgeSave(long userId) {
         quoteBoardRegistry.worldLock(userId).lock();
@@ -280,8 +191,8 @@ public class GameEndService {
                     throw new BizException(ErrorCode.NOT_FOUND);
                 }
                 clearGameData(userId);
-                // game_state 是 restart 要保留并原地重置的那一行，所以不放进 clearGameData；
-                // 删除存档时必须连它一起删，否则会留下一条指向已不存在账户的孤儿世界时钟。
+                // game_state 是存档自己的世界时钟，不放进 clearGameData；删档时必须连它一起删，
+                // 否则会留下一条指向已不存在账户的孤儿世界时钟。
                 userGameStateMapper.delete(new LambdaQueryWrapper<UserGameState>()
                         .eq(UserGameState::getUserId, userId));
                 sysUserMapper.deleteById(userId);
@@ -292,7 +203,7 @@ public class GameEndService {
         }
     }
 
-    /** 清空该账户的全部游戏数据（不动 sys_user）。restart 与 deleteSave 共用这一份清单。 */
+    /** 清空该账户的全部游戏数据（不动 sys_user）。删档是唯一调用方，但清单要跟着"按用户"的新表一起长。 */
     private void clearGameData(long userId) {
         userPositionMapper.delete(new LambdaQueryWrapper<UserPosition>()
                 .eq(UserPosition::getUserId, userId));
@@ -323,18 +234,6 @@ public class GameEndService {
         eventFactory.clearPending(userId);
         npcService.clearUserState(userId);
         corporateActionService.clearUserState(userId);
-    }
-
-    /** 是否"注册后从未开过局"：NOT_STARTED、还在第 1 天、零成交零持仓。 */
-    private boolean untouchedNewRun(long userId, UserGameState gs) {
-        if (MarketState.valueOf(gs.getMarketState()) != MarketState.NOT_STARTED || gs.getCurrentDay() > 1) {
-            return false;
-        }
-        Long trades = tradeRecordMapper.selectCount(new LambdaQueryWrapper<TradeRecord>()
-                .eq(TradeRecord::getUserId, userId));
-        Long positions = userPositionMapper.selectCount(new LambdaQueryWrapper<UserPosition>()
-                .eq(UserPosition::getUserId, userId));
-        return (trades == null || trades == 0L) && (positions == null || positions == 0L);
     }
 
     /** 强平流水：loan_type=LIQUIDATE，按 gameDay,id 升序。 */

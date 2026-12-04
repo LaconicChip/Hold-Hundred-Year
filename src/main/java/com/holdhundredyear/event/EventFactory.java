@@ -49,9 +49,9 @@ import java.util.Set;
  * skeleton.code() 分派给 {@link CorporateActionService} 做真实的戴帽/摘帽/除权/分红
  * （事件氛围文案与 7 模式冲击照常保留，真实机制动作叠加其上）。
  *
- * <p>并发协议：正常读写都在 per-user 世界锁内串行（tickOne / restart），
+ * <p>并发协议：正常读写都在 per-user 世界锁内串行（tickOne / 删档），
  * PendingActionQueue 内部用 ConcurrentHashMap 与 synchronizedList 仅为防御性兜底。
- * PendingAction 不持久化：重启即丢（spec 授权，followup 不了了之），重开时由
+ * PendingAction 不持久化：重启即丢（spec 授权，followup 不了了之），删档时由
  * {@link com.holdhundredyear.market.GameEndService} 调 {@link #clearPending} 清理。
  */
 @Service
@@ -76,12 +76,14 @@ public class EventFactory {
     /**
      * 全市场事件按纪元方向缩放：只作用于 MARKET 级（个股故事与板块轮动不动）。
      * 中性纪元（|μ| &lt; 0.3%/天）原样返回，保证灾后震荡/再平衡仍是"事件驱动"。
+     * 方向取<b>当日所在段</b>的 μ（附录 A.2 分段 μ）：二次探底后半段是反弹，
+     * 盛夏崩盘后半段是磨底，按整纪元首段判断会把利好当利空压掉。
      */
-    static double eraAlignedMarketMagnitude(double mag, EraScheduler.EraInstance era) {
+    static double eraAlignedMarketMagnitude(double mag, EraScheduler.EraInstance era, int day) {
         if (era == null) {
             return mag;
         }
-        double dailyMu = era.muMkt() * GameConstants.TOTAL_TICKS;
+        double dailyMu = era.segmentFor(day).muMkt() * GameConstants.TOTAL_TICKS;
         if (Math.abs(dailyMu) < ERA_DIRECTION_THRESHOLD_PER_DAY) {
             return mag;
         }
@@ -187,7 +189,7 @@ public class EventFactory {
         // 全市场消息跟着纪元方向走：熊市里的利好、牛市里的利空都只保留三成幅度。
         // 个股事件不缩放——每只票自己的故事仍然是随机、可押注的。
         if (marketWide) {
-            mag = eraAlignedMarketMagnitude(mag, board.getCurrentEra());
+            mag = eraAlignedMarketMagnitude(mag, board.getCurrentEra(), gs.getCurrentDay());
         }
 
         String stockName = targetStockId != null ? StockDefs.byId(targetStockId).name() : null;

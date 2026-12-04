@@ -56,7 +56,7 @@ public class IpoService {
 
     /** 熊市纪元集合（{@link #rollBoards}/{@link #breaksIssue} 共用）。 */
     private static final Set<EraCode> BEAR_ERAS = Set.of(
-            EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY, EraCode.CIRCUIT_BREAKER);
+            EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH, EraCode.CIRCUIT_BREAKER);
 
     private static final BigDecimal ONE_POINT_ONE = new BigDecimal("1.1");
     private static final BigDecimal NINE_TENTHS = new BigDecimal("0.9");
@@ -141,16 +141,16 @@ public class IpoService {
 
     /** 赢率（spec §6.5）：牛市偏低、熊市偏高——疯牛 0.22、结构牛 0.28、熊市 0.35、其余 0.30。 */
     static double winRate(EraCode era) {
-        EraCode e = (era == null) ? EraCode.BULL_START : era;
+        EraCode e = (era == null) ? EraCode.BROKER_DANCE : era;
         switch (e) {
-            case EUPHORIA:
+            case LEVERAGE_BULL:
                 return 0.22;
-            case NEW_ENERGY:
-            case AI_BULL:
+            case NING_GROUP:
+            case AI_CLUSTER:
                 return 0.28;
             case CRASH:
             case TRADE_WAR:
-            case BLACK_JULY:
+            case SUMMER_CRASH:
             case CIRCUIT_BREAKER:
                 return 0.35;
             default:
@@ -160,16 +160,16 @@ public class IpoService {
 
     /** 连板数（spec §6.5）：疯牛 6~12、结构牛 3~6、熊市 0~2、其余 0~4。 */
     static int rollBoards(EraCode era, Random rng) {
-        EraCode e = (era == null) ? EraCode.BULL_START : era;
+        EraCode e = (era == null) ? EraCode.BROKER_DANCE : era;
         switch (e) {
-            case EUPHORIA:
+            case LEVERAGE_BULL:
                 return 6 + rng.nextInt(7);
-            case NEW_ENERGY:
-            case AI_BULL:
+            case NING_GROUP:
+            case AI_CLUSTER:
                 return 3 + rng.nextInt(4);
             case CRASH:
             case TRADE_WAR:
-            case BLACK_JULY:
+            case SUMMER_CRASH:
             case CIRCUIT_BREAKER:
                 return rng.nextInt(3);
             default:
@@ -179,7 +179,7 @@ public class IpoService {
 
     /** 破发判定：仅熊市且连板数 0 时开板价下探至发行价 ×0.9。 */
     static boolean breaksIssue(EraCode era, int boards) {
-        EraCode e = (era == null) ? EraCode.BULL_START : era;
+        EraCode e = (era == null) ? EraCode.BROKER_DANCE : era;
         return BEAR_ERAS.contains(e) && boards == 0;
     }
 
@@ -287,7 +287,7 @@ public class IpoService {
 
     /** 当日记元：开盘管线已 setCurrentEra；防御兜底（按期应非空）回退牛市启动。 */
     private EraCode eraOf(QuoteBoard board) {
-        return board.getCurrentEra() != null ? board.getCurrentEra().code() : EraCode.BULL_START;
+        return board.getCurrentEra() != null ? board.getCurrentEra().code() : EraCode.BROKER_DANCE;
     }
 
     private UserGameState gameState(long userId) {

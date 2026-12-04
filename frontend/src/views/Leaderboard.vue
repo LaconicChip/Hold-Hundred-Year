@@ -19,6 +19,48 @@
       </div>
     </header>
 
+    <!-- 跨存档历史战绩：只有四个数（历史最佳 / 平均超额 / 胜率 / 最大回撤） -->
+    <section class="card history-card">
+      <div class="sec-head">
+        <span class="card-title">
+          <SvgIcon name="chart" class="title-ic-sm" />历史战绩
+        </span>
+        <span class="history-note">跨全部存档 · 相对百年指数</span>
+      </div>
+      <div v-if="historyLoading" class="history-empty">加载中…</div>
+      <div v-else-if="!history" class="history-empty">
+        还没有哪份存档打过一天——收盘结算后这里才有数
+      </div>
+      <div v-else class="history-grid">
+        <div class="hstat">
+          <span class="hstat-lab">历史最佳</span>
+          <b class="num hstat-val" :class="pctCls(history.bestExcessPct)">
+            {{ fmtPct(history.bestExcessPct) }}
+          </b>
+          <span class="hstat-sub">最高超额收益</span>
+        </div>
+        <div class="hstat">
+          <span class="hstat-lab">平均超额</span>
+          <b class="num hstat-val" :class="pctCls(history.avgExcessPct)">
+            {{ fmtPct(history.avgExcessPct) }}
+          </b>
+          <span class="hstat-sub">各存档超额均值</span>
+        </div>
+        <div class="hstat">
+          <span class="hstat-lab">胜率</span>
+          <b class="num hstat-val">{{ fmtPct(history.winRatePct) }}</b>
+          <span class="hstat-sub">跑赢指数的存档占比</span>
+        </div>
+        <div class="hstat">
+          <span class="hstat-lab">最大回撤</span>
+          <b class="num hstat-val" :class="history.maxDrawdownPct > 0 ? 'down' : 'flat'">
+            {{ fmtDrawdown(history.maxDrawdownPct) }}
+          </b>
+          <span class="hstat-sub">最深的一次净值回撤</span>
+        </div>
+      </div>
+    </section>
+
     <!-- 木质榜单 -->
     <section class="wood-card">
       <div class="plaque">百年证券营业部 · 英雄榜</div>
@@ -78,6 +120,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useMarketStore } from '@/stores/market'
+import { fetchHistoryStats } from '@/api/market'
 import NpcAvatar from '@/components/NpcAvatar.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { resolveNpcCode } from '@/constants/messageMeta'
@@ -91,6 +134,10 @@ const BASE_CAPITAL = 100000
 const day = ref(0) // 0 = 尚未确定，首次请求缺省取最近
 const rows = ref([])
 const loading = ref(false)
+
+// 跨存档历史战绩（四个数）；拿不到就整块不显示数字，只留一句说明
+const history = ref(null)
+const historyLoading = ref(false)
 
 // 名字反查 NPC 代码；查不到给 SYSTEM（NpcAvatar 走 hash 配色兜底）
 function npcCodeOf(name) {
@@ -118,6 +165,13 @@ function pctCls(v) {
   return n > 0 ? 'up' : n < 0 ? 'down' : 'flat'
 }
 
+// 回撤是"跌了多少"，按负号展示（fmtPct 会给正数加 +，回撤不需要）
+function fmtDrawdown(v) {
+  const n = +v
+  if (!isFinite(n)) return '--'
+  return (n > 0 ? '-' : '') + Math.abs(n).toFixed(2) + '%'
+}
+
 async function load(gameDay) {
   loading.value = true
   try {
@@ -131,6 +185,17 @@ async function load(gameDay) {
   }
 }
 
+async function loadHistory() {
+  historyLoading.value = true
+  try {
+    history.value = await fetchHistoryStats()
+  } catch {
+    history.value = null
+  } finally {
+    historyLoading.value = false
+  }
+}
+
 function shift(delta) {
   const target = day.value + delta
   if (target < 1) return
@@ -138,7 +203,10 @@ function shift(delta) {
   load(target)
 }
 
-onMounted(() => load(0))
+onMounted(() => {
+  load(0)
+  loadHistory()
+})
 </script>
 
 <style scoped>
@@ -149,6 +217,55 @@ onMounted(() => load(0))
   max-width: 860px;
 }
 .title-ic { width: 0.85em; height: 0.85em; color: var(--brand); }
+.title-ic-sm { width: 1em; height: 1em; color: var(--brand); }
+
+/* ---------- 历史战绩 ---------- */
+.history-card { padding: var(--sp-3) var(--sp-4); }
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-fun);
+  font-size: var(--fs-xl);
+}
+.history-note { font-size: var(--fs-xs); color: var(--ink-3); }
+.history-empty {
+  padding: var(--sp-4) var(--sp-2);
+  text-align: center;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+.history-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--sp-3);
+}
+.hstat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-warm);
+}
+.hstat-lab {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.hstat-val {
+  font-size: var(--fs-xl);
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hstat-sub { font-size: var(--fs-xs); color: var(--ink-3); }
 
 /* ---------- 日期切换 ---------- */
 .day-switch {
@@ -286,5 +403,6 @@ onMounted(() => load(0))
 @media (max-width: 700px) {
   .page-head { flex-direction: column; align-items: flex-start; }
   .ret { width: 66px; }
+  .history-grid { grid-template-columns: repeat(2, 1fr); }
 }
 </style>

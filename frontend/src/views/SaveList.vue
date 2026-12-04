@@ -7,41 +7,100 @@
       <h1 class="title">百年证券营业部</h1>
       <p class="slogan">“你持有一百年看看”—— 李小霄</p>
 
-      <div class="rack-head">
-        <span class="rack-kicker">存档架</span>
-        <span class="rack-count" v-if="saves.length">{{ saves.length }} 份存档</span>
-      </div>
-
       <div v-if="loading" class="rack-empty">正在翻存档…</div>
 
-      <div v-else-if="!saves.length" class="rack-empty">
-        <p class="empty-title">当前还没有存档哦</p>
-        <p class="empty-desc">新建一份存档，领 10 万本金，开始你的第一百年。</p>
-      </div>
-
-      <div v-else class="save-list">
-        <article v-for="s in saves" :key="s.id" class="save-card">
-          <div class="save-top">
-            <b class="save-name">{{ s.name }}</b>
-            <span class="save-mode">{{ s.modeLabel }}</span>
-          </div>
-          <div class="save-meta">
-            <span class="num">第 {{ s.day }} / {{ s.totalDays }} 日</span>
-            <span class="num">净资产 ¥{{ fmtMoney(s.netAsset) }}</span>
-          </div>
-          <div class="save-bottom">
-            <span class="save-state" :class="{ gone: s.finished }">{{ stateText(s) }}</span>
-            <span class="save-actions">
-              <button class="btn btn-primary btn-sm" :disabled="busy" @click="onOpen(s)">
-                <SvgIcon name="play" class="btn-ic" />{{ s.finished ? '看结算' : '继续' }}
-              </button>
-              <button class="btn btn-sm danger" :disabled="busy" @click="onDelete(s)">
-                <SvgIcon name="close" class="btn-ic" />删除
-              </button>
+      <template v-else>
+        <!-- 主区只留两个大入口：继续最近一份 / 新建一份 -->
+        <div class="entries">
+          <button
+            type="button"
+            class="entry entry-continue"
+            :disabled="!latest || busy"
+            @click="onOpen(latest)"
+          >
+            <span class="entry-kicker">
+              <SvgIcon name="play" class="entry-ic" />继续游戏
             </span>
+            <b class="entry-name">{{ latest ? latest.name : '还没有存档' }}</b>
+            <span v-if="latest" class="entry-meta num">
+              第 {{ latest.day }} / {{ latest.totalDays }} 日 · 净资产 ¥{{ fmtMoney(latest.netAsset) }}
+            </span>
+            <span v-if="latest" class="entry-state" :class="{ gone: latest.finished }">
+              {{ stateText(latest) }}
+            </span>
+            <span v-else class="entry-meta">先新建一份存档吧</span>
+          </button>
+
+          <button
+            type="button"
+            class="entry entry-new"
+            :disabled="busy"
+            @click="onNew"
+          >
+            <span class="entry-kicker">
+              <SvgIcon name="plus" class="entry-ic" />新游戏
+            </span>
+            <b class="entry-name">{{ busyAction === 'new' ? '播种中…' : '新建存档' }}</b>
+            <span class="entry-meta">领 10 万本金，从第 1 天开始</span>
+          </button>
+        </div>
+
+        <!-- 存档架收进折叠角标：展开后逐份进入 / 重命名 / 删除 -->
+        <div v-if="saves.length" class="rack-fold">
+          <button type="button" class="fold-toggle" @click="expanded = !expanded">
+            <SvgIcon :name="expanded ? 'arrow-up' : 'arrow-down'" class="fold-ic" />
+            <span class="rack-kicker">存档架</span>
+            <span class="rack-count">{{ saves.length }} 份存档</span>
+          </button>
+
+          <div v-if="expanded" class="save-list">
+            <article v-for="s in saves" :key="s.id" class="save-card">
+              <div class="save-top">
+                <b class="save-name">{{ s.name }}</b>
+                <span class="save-mode">{{ s.modeLabel }}</span>
+              </div>
+
+              <!-- 行内改名：回车保存、Esc 取消 -->
+              <div v-if="editingId === s.id" class="rename-row">
+                <input
+                  v-model="draftName"
+                  class="rename-input"
+                  type="text"
+                  maxlength="24"
+                  placeholder="存档名（1~24 个字）"
+                  @keyup.enter="submitRename(s)"
+                  @keyup.esc="cancelRename"
+                />
+                <button class="btn btn-sm btn-primary" :disabled="busy" @click="submitRename(s)">
+                  <SvgIcon name="check" class="btn-ic" />保存
+                </button>
+                <button class="btn btn-sm" :disabled="busy" @click="cancelRename">
+                  <SvgIcon name="close" class="btn-ic" />取消
+                </button>
+              </div>
+
+              <div class="save-meta">
+                <span class="num">第 {{ s.day }} / {{ s.totalDays }} 日</span>
+                <span class="num">净资产 ¥{{ fmtMoney(s.netAsset) }}</span>
+              </div>
+              <div class="save-bottom">
+                <span class="save-state" :class="{ gone: s.finished }">{{ stateText(s) }}</span>
+                <span class="save-actions">
+                  <button class="btn btn-primary btn-sm" :disabled="busy" @click="onOpen(s)">
+                    <SvgIcon name="play" class="btn-ic" />{{ s.finished ? '看结算' : '进入' }}
+                  </button>
+                  <button class="btn btn-sm" :disabled="busy" @click="startRename(s)">
+                    <SvgIcon name="note" class="btn-ic" />重命名
+                  </button>
+                  <button class="btn btn-sm danger" :disabled="busy" @click="onDelete(s)">
+                    <SvgIcon name="close" class="btn-ic" />删除
+                  </button>
+                </span>
+              </div>
+            </article>
           </div>
-        </article>
-      </div>
+        </div>
+      </template>
 
       <p v-if="errText" class="err-text">
         <SvgIcon name="alert" class="err-ic" />{{ errText }}
@@ -53,16 +112,6 @@
         class="btn btn-lg retry-btn"
         @click="load"
       >再试一次</button>
-
-      <button
-        type="button"
-        class="btn btn-primary btn-lg new-btn"
-        :class="{ 'new-btn-empty': !saves.length }"
-        :disabled="busy"
-        @click="onNew"
-      >
-        <SvgIcon name="plus" class="btn-ic" />{{ busyAction === 'new' ? '播种中…' : '新建存档' }}
-      </button>
 
       <p class="rack-note">新建不会覆盖旧存档；删除会连同这一局的全部数据一起清掉。</p>
 
@@ -94,7 +143,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { useUserStore } from '@/stores/user'
-import { fetchSaves, deleteSave } from '@/api/saves'
+import { fetchSaves, deleteSave, renameSave } from '@/api/saves'
 import { fetchRuntimeInfo } from '@/api/runtime'
 import { fmtMoney } from '@/utils/format'
 import SvgIcon from '@/components/SvgIcon.vue'
@@ -110,6 +159,15 @@ const busy = ref(false)
 const busyAction = ref('')
 const runtimeInfo = ref(null)
 const lanUrls = computed(() => (runtimeInfo.value?.lanUrls || []).slice(0, 1))
+
+// 存档架折叠角标：默认收起，主区只留"继续游戏 / 新游戏"两个入口
+const expanded = ref(false)
+// 行内改名：正在改的那一份 id + 输入框里的草稿
+const editingId = ref(0)
+const draftName = ref('')
+
+// 最近玩过的那一份（后端已按 lastPlayedAt 倒序）
+const latest = computed(() => saves.value[0] || null)
 
 onMounted(async () => {
   showCarriedNotice()
@@ -163,7 +221,7 @@ function stateText(s) {
 }
 
 async function onOpen(s) {
-  if (busy.value) return
+  if (busy.value || !s) return
   errText.value = ''
   busy.value = true
   busyAction.value = 'open'
@@ -194,6 +252,38 @@ async function onNew() {
   }
 }
 
+function startRename(s) {
+  editingId.value = s.id
+  draftName.value = s.name
+}
+
+function cancelRename() {
+  editingId.value = 0
+  draftName.value = ''
+}
+
+async function submitRename(s) {
+  if (busy.value) return
+  const name = (draftName.value || '').trim()
+  if (!name || name.length > 24) {
+    ElMessage.warning({ message: '存档名要 1~24 个字', grouping: true })
+    return
+  }
+  busy.value = true
+  busyAction.value = 'rename'
+  try {
+    await renameSave(s.id, name)
+    ElMessage.success({ message: `已改名为 ${name}`, grouping: true })
+    cancelRename()
+    await load()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    busy.value = false
+    busyAction.value = ''
+  }
+}
+
 async function onDelete(s) {
   if (busy.value) return
   const tip = `${s.name}：第 ${s.day} / ${s.totalDays} 个交易日，净资产 ¥${fmtMoney(s.netAsset)}。`
@@ -213,6 +303,7 @@ async function onDelete(s) {
     await deleteSave(s.id)
     // 删的正是当前进入的那份：令牌已失效，顺手清掉本地会话
     if (user.userId === s.id) user.logout()
+    if (editingId.value === s.id) cancelRename()
     ElMessage.success({ message: `已删除 ${s.name}`, grouping: true })
     await load()
   } catch (e) {
@@ -251,16 +342,16 @@ function reportError(e) {
   overflow: hidden;
   padding: var(--sp-7) var(--sp-6);
 }
-/* 宽屏把存档架摊成两列：入口不再像一张居中的手机截图，19 份存档也不用一直滚 */
+/* 宽屏把两个入口摊成两列，折叠角标里的存档架也摊成两列 */
 @media (min-width: 900px) {
   .saves-scene { max-width: 820px; }
+  .entries { grid-template-columns: 1fr 1fr; }
   .save-list {
     grid-template-columns: 1fr 1fr;
     max-height: 52vh;
   }
-  /* 空架时不要把提示框和新建按钮拉成 820px 宽的一条 */
+  /* 空架时不要把提示框拉成 820px 宽的一条 */
   .rack-empty { max-width: 430px; margin-left: auto; margin-right: auto; }
-  .new-btn-empty { display: flex; max-width: 430px; margin-left: auto; margin-right: auto; }
   /* 只有一份存档时让它独占整行，避免旁边留半列空白 */
   .save-list .save-card:only-child { grid-column: 1 / -1; }
 }
@@ -287,12 +378,95 @@ function reportError(e) {
   margin-bottom: var(--sp-4);
 }
 
-.rack-head {
+/* ---------- 主区：两个大入口 ---------- */
+.entries {
+  display: grid;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+.entry {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: var(--sp-4) var(--sp-5);
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: 0.08s;
+  font-family: var(--font-body);
+  color: var(--ink);
+}
+.entry:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-lg);
+}
+.entry:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: var(--shadow-press);
+}
+.entry:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: var(--shadow-sm);
+}
+.entry-new { background: var(--brand); color: #fff; }
+.entry-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-fun);
+  font-size: var(--fs-sm);
+  opacity: 0.85;
+}
+.entry-ic { width: 1em; height: 1em; }
+.entry-name {
+  font-family: var(--font-fun);
+  font-size: var(--fs-xl);
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-meta {
+  font-size: var(--fs-sm);
+  opacity: 0.85;
+}
+.entry-state {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.entry-continue .entry-state { color: var(--down); }
+.entry-continue .entry-state.gone { color: var(--ink-2); }
+
+/* ---------- 折叠角标 ---------- */
+.rack-fold {
+  margin-bottom: var(--sp-4);
+  text-align: left;
+}
+.fold-toggle {
+  display: inline-flex;
   align-items: baseline;
-  margin-bottom: var(--sp-3);
-  padding: 0 4px;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 4px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px dashed var(--dash);
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+.fold-toggle:hover { background: var(--hover); }
+.fold-ic {
+  width: 12px;
+  height: 12px;
+  align-self: center;
+  color: var(--ink-2);
 }
 .rack-kicker {
   font-family: var(--font-fun);
@@ -313,13 +487,6 @@ function reportError(e) {
   color: var(--ink-2);
   font-size: var(--fs-sm);
 }
-.empty-title {
-  color: var(--ink);
-  font-weight: 700;
-  font-size: var(--fs-md);
-  margin-bottom: 4px;
-}
-.empty-desc { margin: 0; }
 
 .save-list {
   display: grid;
@@ -327,7 +494,7 @@ function reportError(e) {
   max-height: 46vh;
   overflow-y: auto;
   padding: 2px 4px 6px;
-  margin-bottom: var(--sp-4);
+  margin-top: var(--sp-2);
   text-align: left;
 }
 
@@ -355,6 +522,9 @@ function reportError(e) {
 .save-name {
   font-family: var(--font-fun);
   font-size: var(--fs-lg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .save-mode {
   font-size: var(--fs-xs);
@@ -364,6 +534,25 @@ function reportError(e) {
   padding: 1px 8px;
   white-space: nowrap;
 }
+
+/* 行内改名：输入框吃掉整行，保存/取消贴在右边 */
+.rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-body);
+  font-size: var(--fs-base);
+  color: var(--ink);
+  background: var(--card);
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+}
+.rename-input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
 
 .save-meta {
   display: flex;
@@ -388,6 +577,8 @@ function reportError(e) {
 .save-actions {
   display: inline-flex;
   gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .btn-ic {
   width: 1em;
@@ -403,10 +594,6 @@ function reportError(e) {
   width: 100%;
   justify-content: center;
   margin-bottom: var(--sp-3);
-}
-.new-btn {
-  width: 100%;
-  justify-content: center;
 }
 
 .rack-note {

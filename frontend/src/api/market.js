@@ -36,6 +36,12 @@ export function fetchLeaderboard(gameDay) {
   return http.get('/api/market/leaderboard', { params: { gameDay } })
 }
 
+// 跨存档历史战绩：GET /api/leaderboard/history
+// -> { bestExcessPct, avgExcessPct, winRatePct, maxDrawdownPct }（只有这四个数）
+export function fetchHistoryStats() {
+  return http.get('/api/leaderboard/history')
+}
+
 // 净值曲线：GET /api/market/equity-curve -> EquityCurveDTO
 export function fetchEquityCurve() {
   return http.get('/api/market/equity-curve')

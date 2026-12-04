@@ -77,23 +77,23 @@ class EventFactoryTest {
      */
     @Test
     void marketEventsFollowEraDirectionWhileNeutralErasKeepFullImpact() {
-        EraInstance bull = new EraInstance(1, EraCode.BULL_START, 1, 10, 0.0001, Map.of());
+        EraInstance bull = new EraInstance(1, EraCode.BROKER_DANCE, 1, 10, 0.0001, Map.of());
         EraInstance bear = new EraInstance(7, EraCode.TRADE_WAR, 37, 48, -0.0002, Map.of());
-        EraInstance neutral = new EraInstance(4, EraCode.POST_CRASH, 19, 24, 0.000005, Map.of());
+        EraInstance neutral = new EraInstance(4, EraCode.SECOND_DIP, 19, 24, 0.000005, Map.of());
 
-        assertEquals(0.05, EventFactory.eraAlignedMarketMagnitude(0.05, bull), 1e-12,
+        assertEquals(0.05, EventFactory.eraAlignedMarketMagnitude(0.05, bull, 3), 1e-12,
                 "bull-era good news must keep full size");
         assertEquals(-0.05 * EventFactory.ERA_OPPOSITE_EVENT_SCALE,
-                EventFactory.eraAlignedMarketMagnitude(-0.05, bull), 1e-12,
+                EventFactory.eraAlignedMarketMagnitude(-0.05, bull, 3), 1e-12,
                 "bull-era bad news must be damped");
-        assertEquals(-0.08, EventFactory.eraAlignedMarketMagnitude(-0.08, bear), 1e-12,
+        assertEquals(-0.08, EventFactory.eraAlignedMarketMagnitude(-0.08, bear, 40), 1e-12,
                 "bear-era bad news must keep full size");
         assertEquals(0.08 * EventFactory.ERA_OPPOSITE_EVENT_SCALE,
-                EventFactory.eraAlignedMarketMagnitude(0.08, bear), 1e-12,
+                EventFactory.eraAlignedMarketMagnitude(0.08, bear, 40), 1e-12,
                 "bear-era good news must be damped");
-        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, neutral), 1e-12,
+        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, neutral, 20), 1e-12,
                 "neutral eras must not scale market news");
-        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, null), 1e-12,
+        assertEquals(0.08, EventFactory.eraAlignedMarketMagnitude(0.08, null, 20), 1e-12,
                 "missing era must leave the magnitude untouched");
     }
 
@@ -114,7 +114,7 @@ class EventFactoryTest {
 
     @Test
     void pickSkeletonExcludesSkeletonsOutsideAllowedEras() {
-        Set<EraCode> allowed = EnumSet.range(EraCode.BULL_START, EraCode.POST_CRASH);
+        Set<EraCode> allowed = EnumSet.range(EraCode.BROKER_DANCE, EraCode.SECOND_DIP);
         Random rng = new Random(7);
         for (int i = 0; i < 5000; i++) {
             EventSkeleton picked = EventFactory.pickSkeleton(EventSkeletons.ALL, allowed, rng);

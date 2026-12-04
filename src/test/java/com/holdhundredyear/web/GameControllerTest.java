@@ -29,9 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 终局接口集成测试（hold_year_test 库，方法级事务自动回滚）。
- * 覆盖：未认证查询结果/重开被 JWT 门槛拦下（401 + UNAUTHORIZED）、认证后终局
- * 重开走通全链路（restart code=0，重开后 result 返回 400 + GAME_NOT_FINISHED）、
- * 模式选择器用的 /api/game/modes 与 GameMode 档案一致。
+ * 覆盖：未认证查询结果被 JWT 门槛拦下（401 + UNAUTHORIZED）、终局结果查询、
+ * 模式选择器用的 /api/game/modes 与 GameMode 档案一致，以及附录 A.6 的新口径——
+ * 「同档再来一局」的端点已经不存在（终局后只有新建存档）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -60,17 +60,10 @@ class GameControllerTest {
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), body.path("code").asInt(), "UNAUTHORIZED, body=" + body);
     }
 
+    /** 终局后只有「新建存档」：同档重开的端点必须已经下线，带着合法令牌也不该再有。 */
     @Test
-    void restartWithoutTokenReturnsUnauthorized() throws Exception {
-        JsonNode body = json(mockMvc.perform(post("/api/game/restart"))
-                .andExpect(status().isUnauthorized()));
-
-        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), body.path("code").asInt(), "UNAUTHORIZED, body=" + body);
-    }
-
-    @Test
-    void restartThenResultReportsFreshGame() throws Exception {
-        long userId = newSave("game");
+    void restartEndpointIsGone() throws Exception {
+        long userId = newSave("norestart");
         String token = tokenOf(userId);
 
         UserGameState gs = userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
@@ -78,44 +71,36 @@ class GameControllerTest {
         gs.setMarketState("FINISHED");
         userGameStateMapper.updateById(gs);
 
-        JsonNode restart = json(mockMvc.perform(post("/api/game/restart")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()));
-        assertEquals(0, restart.path("code").asInt(), "restart must succeed, body=" + restart);
-
-        JsonNode result = json(mockMvc.perform(get("/api/game/result")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isBadRequest()));
-        assertEquals(ErrorCode.GAME_NOT_FINISHED.getCode(), result.path("code").asInt(),
-                "a fresh world has no final result yet, body=" + result);
-    }
-
-    /**
-     * 空 body 的 restart 必须是"沿用本局模式"。终局页去掉了模式选择器（模式在下一局
-     * 第 1 天选），它发的就是空 mode；若被兜底成 STANDARD，快速模式玩家重开就被悄悄换档。
-     */
-    @Test
-    void restartWithEmptyBodyKeepsCurrentMode() throws Exception {
-        long userId = newSave("keepmode");
-        String token = tokenOf(userId);
-
-        UserGameState before = userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
-                .eq(UserGameState::getUserId, userId));
-        before.setMarketState("FINISHED");
-        before.setGameMode(GameMode.QUICK.name());
-        userGameStateMapper.updateById(before);
-
-        JsonNode restart = json(mockMvc.perform(post("/api/game/restart")
+        int status = mockMvc.perform(post("/api/game/restart")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(status().isOk()));
-        assertEquals(0, restart.path("code").asInt(), "restart must succeed, body=" + restart);
+                .andReturn().getResponse().getStatus();
+        assertEquals(404, status, "POST /api/game/restart must no longer be mapped");
 
         UserGameState after = userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
                 .eq(UserGameState::getUserId, userId));
-        assertEquals(GameMode.QUICK.name(), after.getGameMode(),
-                "empty mode must keep this run's mode instead of falling back to STANDARD");
+        assertEquals("FINISHED", after.getMarketState(),
+                "a finished save must stay finished: nothing may re-roll it in place");
+    }
+
+    @Test
+    void resultOfAFinishedSaveStaysReadable() throws Exception {
+        long userId = newSave("game");
+        String token = tokenOf(userId);
+
+        UserGameState gs = userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
+                .eq(UserGameState::getUserId, userId));
+        gs.setMarketState("FINISHED");
+        gs.setEndReason("NORMAL_FINISH");
+        gs.setEndDay(1);
+        userGameStateMapper.updateById(gs);
+
+        JsonNode result = json(mockMvc.perform(get("/api/game/result")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()));
+        assertEquals(0, result.path("code").asInt(), "result must succeed, body=" + result);
+        assertEquals("FINISHED", result.path("data").path("ending").asString());
     }
 
     @Test

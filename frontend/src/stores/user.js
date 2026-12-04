@@ -47,9 +47,9 @@ export const useUserStore = defineStore('user', {
       return data
     },
 
-    // 新建一份存档：不覆盖旧存档，直接进入新世界
-    async createNewSave() {
-      const data = await createSave()
+    // 新建一份存档：不覆盖旧存档，直接进入新世界（mode 可选：STANDARD / QUICK，缺省标准模式）
+    async createNewSave(mode) {
+      const data = await createSave(mode)
       this._applyAuth(data)
       await this._afterOpen()
       return data

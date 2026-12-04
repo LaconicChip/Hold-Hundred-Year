@@ -149,17 +149,17 @@
         </div>
       </section>
 
-      <!-- 种子号 + 再来一局 -->
+      <!-- 种子号 + 新建存档 -->
       <section class="card block-card seed-card">
         <div class="seed-block">
           <span class="seed-lab">本局种子号</span>
           <span class="num seed-val">{{ result.worldSeed || '—' }}</span>
         </div>
         <div class="reroll">
-          <!-- 模式只在下一局的第 1 天页面选（未开盘时状态栏给选择器）：
-               这里再放一个选择器等于同一件事问两遍，点了也不算数，故删除 -->
-          <button class="btn btn-primary btn-lg" :disabled="restarting" @click="onRestart">
-            <SvgIcon name="play" />{{ restarting ? '播种中…' : '再来一局' }}
+          <!-- 终局后没有"同档再来一局"：只有真新建一份存档（旧档原样留在存档架上）。
+               模式在下一局的第 1 天状态栏选，这里不再放选择器。 -->
+          <button class="btn btn-primary btn-lg" :disabled="creating" @click="onNewSave">
+            <SvgIcon name="plus" />{{ creating ? '播种中…' : '新建存档' }}
           </button>
         </div>
       </section>
@@ -172,7 +172,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { fetchGameResult, restartGame } from '@/api/game'
+import { fetchGameResult } from '@/api/game'
 import { useMarketStore } from '@/stores/market'
 import { useUserStore } from '@/stores/user'
 import { buildCurveOption, buildCurveView } from '@/utils/equityCurve'
@@ -198,7 +198,7 @@ const market = useMarketStore()
 
 const result = ref(null)
 const loading = ref(false)
-const restarting = ref(false)
+const creating = ref(false)
 
 // 结局判定：endReason 或 ending 包含关键字
 const isBankrupt = computed(() => {
@@ -274,26 +274,30 @@ function goMarket() {
   router.push('/market')
 }
 
-async function onRestart() {
-  if (restarting.value) return
+async function onNewSave() {
+  if (creating.value) return
   try {
-    await ElMessageBox.confirm('重新播种一个全新世界，本局数据将被清空（不会另存一份），确定再来一局？', '再来一局', {
-      type: 'warning',
-      confirmButtonText: '再来一局',
-      cancelButtonText: '再想想'
-    })
+    await ElMessageBox.confirm(
+      '新建一份存档从第 1 天重新开始。这一局的成绩会原样留在存档架上，随时可以回来看结算。',
+      '新建存档',
+      {
+        type: 'info',
+        confirmButtonText: '新建存档',
+        cancelButtonText: '再看看'
+      }
+    )
   } catch {
     return // 用户取消
   }
-  restarting.value = true
+  creating.value = true
   try {
-    await restartGame()
-    ElMessage.success('新世界已播种')
+    await user.createNewSave()
+    ElMessage.success('新存档已播种')
     router.push('/market')
   } catch (e) {
-    ElMessage.error({ message: e?.message || '重开失败', grouping: true })
+    ElMessage.error({ message: e?.message || '新建失败', grouping: true })
   } finally {
-    restarting.value = false
+    creating.value = false
   }
 }
 
@@ -544,7 +548,7 @@ onMounted(load)
 .liq-row:last-child { border-bottom: none; }
 .liq-ic { width: 1.1em; height: 1.1em; margin-top: 4px; color: var(--up); flex: none; }
 
-/* 种子号 + 再来一局 */
+/* 种子号 + 新建存档 */
 .seed-card {
   display: flex;
   align-items: center;

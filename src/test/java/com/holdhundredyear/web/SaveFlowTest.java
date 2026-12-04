@@ -28,15 +28,16 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 存档架全链路集成测试（hold_year_test 库，方法级事务自动回滚）。
  *
- * <p>这一版没有账号系统：入口只有"列存档 / 新建 / 进入 / 删除"。这里钉住四件事：
- * 存档架匿名可达；新建不会覆盖旧存档；进入发的是同一份存档的令牌；删除会连同该存档的
- * 全部游戏数据一起清掉，旧令牌当场失效（401）。
+ * <p>这一版没有账号系统：入口只有"列存档 / 新建 / 进入 / 改名 / 删除"。这里钉住五件事：
+ * 存档架匿名可达；新建不会覆盖旧存档；进入发的是同一份存档的令牌；改名去空格、限长度、
+ * 允许同名；删除会连同该存档的全部游戏数据一起清掉，旧令牌当场失效（401）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -139,6 +140,66 @@ class SaveFlowTest {
     @Test
     void deleteMissingSaveReturnsNotFound() throws Exception {
         JsonNode body = json(mockMvc.perform(delete("/api/saves/99999999"))
+                .andExpect(status().isBadRequest()));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), body.path("code").asInt(), "body=" + body);
+    }
+
+    @Test
+    void renameTrimsAndStoresTheNewName() throws Exception {
+        long saveId = createSave(null);
+
+        JsonNode body = json(mockMvc.perform(patch("/api/saves/" + saveId + "/name")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(java.util.Map.of("name", "  我的第一局  "))))
+                .andExpect(status().isOk()));
+        assertEquals(0, body.path("code").asInt(), "rename must succeed, body=" + body);
+
+        JsonNode row = findSave(json(mockMvc.perform(get("/api/saves"))).path("data"), saveId);
+        assertEquals("我的第一局", row.path("name").asString(), "the name must be trimmed, body=" + row);
+    }
+
+    @Test
+    void renameRejectsBlankAndOverlongNames() throws Exception {
+        long saveId = createSave(null);
+
+        for (String bad : new String[]{"   ", "x".repeat(25)}) {
+            JsonNode body = json(mockMvc.perform(patch("/api/saves/" + saveId + "/name")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(MAPPER.writeValueAsString(java.util.Map.of("name", bad))))
+                    .andExpect(status().isBadRequest()));
+            assertEquals(ErrorCode.PARAM_ERROR.getCode(), body.path("code").asInt(),
+                    "name '" + bad + "' must be rejected, body=" + body);
+        }
+
+        JsonNode ok = json(mockMvc.perform(patch("/api/saves/" + saveId + "/name")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(java.util.Map.of("name", "x".repeat(24)))))
+                .andExpect(status().isOk()));
+        assertEquals(0, ok.path("code").asInt(), "24 characters must still be accepted, body=" + ok);
+    }
+
+    @Test
+    void renameAllowsTwoSavesToShareAName() throws Exception {
+        long first = createSave(null);
+        long second = createSave(null);
+
+        for (long saveId : new long[]{first, second}) {
+            json(mockMvc.perform(patch("/api/saves/" + saveId + "/name")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(MAPPER.writeValueAsString(java.util.Map.of("name", "同名存档"))))
+                    .andExpect(status().isOk()));
+        }
+
+        JsonNode data = json(mockMvc.perform(get("/api/saves"))).path("data");
+        assertEquals("同名存档", findSave(data, first).path("name").asString());
+        assertEquals("同名存档", findSave(data, second).path("name").asString());
+    }
+
+    @Test
+    void renameMissingSaveReturnsNotFound() throws Exception {
+        JsonNode body = json(mockMvc.perform(patch("/api/saves/99999999/name")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(java.util.Map.of("name", "不存在"))))
                 .andExpect(status().isBadRequest()));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), body.path("code").asInt(), "body=" + body);
     }

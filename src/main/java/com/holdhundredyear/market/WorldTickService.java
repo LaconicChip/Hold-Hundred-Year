@@ -141,11 +141,14 @@ public class WorldTickService {
             VolatilityEngine.TickContext ctx = volEngine.beginTick(rng);
             double marketShock = board.getShocks().consumeMarket();
 
-            double muMkt = board.getCurrentEra().muMkt();
+            // 分段 μ（附录 A.2）：按当日在本纪元内的相对位置选段，同种子同结果。
+            // 旧实例（无 segments）回退成单段，μ 与板块系数就是 muMkt/sectorCoefs。
+            var segment = board.getCurrentEra().segmentFor(gs.getCurrentDay());
+            double muMkt = segment.muMkt();
             if (board.isReverseDay()) {
                 muMkt = -muMkt;
             }
-            Map<String, Double> sectorCoefs = board.getCurrentEra().sectorCoefs();
+            Map<String, Double> sectorCoefs = segment.sectorCoefs();
             Map<Long, Double> returns = new HashMap<>();
 
             for (Quote q : board.getQuotes().values()) {

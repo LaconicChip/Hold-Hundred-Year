@@ -16,11 +16,13 @@ import com.holdhundredyear.market.QuoteBoardRegistry;
 import com.holdhundredyear.market.entity.LoanRecord;
 import com.holdhundredyear.market.entity.SysUser;
 import com.holdhundredyear.market.entity.TradeRecord;
+import com.holdhundredyear.market.entity.UserGameState;
 import com.holdhundredyear.market.entity.UserIpoRecord;
 import com.holdhundredyear.market.entity.UserPosition;
 import com.holdhundredyear.market.entity.UserTitle;
 import com.holdhundredyear.market.mapper.LoanRecordMapper;
 import com.holdhundredyear.market.mapper.SysUserMapper;
+import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.market.mapper.TradeRecordMapper;
 import com.holdhundredyear.market.mapper.UserIpoRecordMapper;
 import com.holdhundredyear.market.mapper.UserPositionMapper;
@@ -55,6 +57,7 @@ public class MeQueryService {
     private final LoanRecordMapper loanRecordMapper;
     private final UserIpoRecordMapper userIpoRecordMapper;
     private final UserTitleMapper userTitleMapper;
+    private final UserGameStateMapper userGameStateMapper;
     private final QuoteBoardRegistry quoteBoardRegistry;
 
     public MeQueryService(SysUserMapper sysUserMapper,
@@ -63,6 +66,7 @@ public class MeQueryService {
                           LoanRecordMapper loanRecordMapper,
                           UserIpoRecordMapper userIpoRecordMapper,
                           UserTitleMapper userTitleMapper,
+                          UserGameStateMapper userGameStateMapper,
                           QuoteBoardRegistry quoteBoardRegistry) {
         this.sysUserMapper = sysUserMapper;
         this.userPositionMapper = userPositionMapper;
@@ -70,6 +74,7 @@ public class MeQueryService {
         this.loanRecordMapper = loanRecordMapper;
         this.userIpoRecordMapper = userIpoRecordMapper;
         this.userTitleMapper = userTitleMapper;
+        this.userGameStateMapper = userGameStateMapper;
         this.quoteBoardRegistry = quoteBoardRegistry;
     }
 
@@ -88,7 +93,8 @@ public class MeQueryService {
             BigDecimal sharkDebtAmount = SharkService.sharkOf(user);
             double sharkDebt = sharkDebtAmount.doubleValue();
             double marginRoom = MarginService.marginBorrowableOf(
-                    BigDecimal.valueOf(cash + marketValue), BigDecimal.valueOf(debt), sharkDebtAmount).doubleValue();
+                    BigDecimal.valueOf(cash + marketValue), BigDecimal.valueOf(debt), sharkDebtAmount,
+                    MarginService.marginLeverageOf(gameState(userId))).doubleValue();
 
             AssetsDTO dto = new AssetsDTO();
             dto.setCash(cash);
@@ -291,5 +297,11 @@ public class MeQueryService {
             throw new BizException(ErrorCode.NOT_FOUND);
         }
         return user;
+    }
+
+    /** 本局世界状态（可借额度要按当日纪元的杠杆上限算，见 MarginService.marginLeverageOf）。 */
+    private UserGameState gameState(long userId) {
+        return userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
+                .eq(UserGameState::getUserId, userId));
     }
 }

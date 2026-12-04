@@ -98,16 +98,17 @@ import { useMarketStore } from '@/stores/market'
 
 import { useQuotesStore } from '@/stores/quotes'
 import { useMessagesStore } from '@/stores/messages'
+import { useUserStore } from '@/stores/user'
 import SvgIcon from './SvgIcon.vue'
 import TierBadge from './TierBadge.vue'
 import ModePicker from './ModePicker.vue'
-import { restartGame } from '@/api/game'
 
 const emit = defineEmits(['skipped'])
 const router = useRouter()
 const market = useMarketStore()
 const quotes = useQuotesStore()
 const messages = useMessagesStore()
+const user = useUserStore()
 
 // 阶段中文映射
 const PHASE_MAP = {
@@ -237,9 +238,21 @@ onUnmounted(() => {
 async function onStart() {
   if (market.loading) return
   try {
-    // 选的模式与本局不同就先按新模式重开一局（模式一局一选，开局前可改）
+    // 选的模式与本局不同：同档重开已经下线，换模式只能新建一份存档（这一份还没开盘、零数据）。
+    // 旧存档不会被覆盖、也不会被自动删掉——它留在存档架上，玩家想清掉自己删。
     if (pickedMode.value && pickedMode.value !== market.mode) {
-      await restartGame(pickedMode.value)
+      const tip = '换模式要新建一份存档（这一份还没开盘、零成交）。'
+        + '旧存档会原样留在存档架上，不会被覆盖。'
+      try {
+        await ElMessageBox.confirm(tip, '按新模式开一局？', {
+          type: 'info',
+          confirmButtonText: '新建并开始',
+          cancelButtonText: '再想想'
+        })
+      } catch {
+        return // 用户取消：模式选择器还在，可以改回去
+      }
+      await user.createNewSave(pickedMode.value)
       await market.fetchState()
     }
     await market.start()

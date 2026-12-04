@@ -19,7 +19,7 @@ import java.util.Set;
  * 当前 scope 分布：STOCK 105 / SECTOR 54 / MARKET 25。
  * 个股骨架用 ANY_STOCK 或 HOLDING_BIASED；SECTOR/MARKET 骨架 target 填 ANY_STOCK（流程不使用）。
  *
- * <p>bull- 前缀的 8 条只在 BULL_START（部分兼 EUPHORIA/POST_CRASH/AI_BULL）出现；
+ * <p>bull- 前缀的 8 条只在 BROKER_DANCE（部分兼 LEVERAGE_BULL/SECOND_DIP/AI_CLUSTER）出现；
  * 每局第 1 天的第一次事件掷骰由 {@code EventFactory} 强制从该前缀里抽一条，
  * 保证牛市启动先有一条像样的重大利好。
  *
@@ -138,9 +138,9 @@ public final class EventSkeletons {
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.10),
             sk("policy-crackdown-chip", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.TRADE_WAR),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.07, -0.03),
-            sk("policy-ai-windfall", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_BULL),
+            sk("policy-ai-windfall", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_CLUSTER),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.10),
-            sk("policy-new-energy-windfall", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NEW_ENERGY),
+            sk("policy-new-energy-windfall", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NING_GROUP),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.10),
             sk("policy-lowalt-windfall", Scope.SECTOR, Source.AUTHORITY,
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.07),
@@ -152,42 +152,42 @@ public final class EventSkeletons {
                     1, TargetSelector.ANY_STOCK, ImpactPattern.CHAIN, -0.09, -0.04),
             // ---- 历史名场面补充×17（spec §4.4/§7.3：真实事件化用，按板块/大盘归档）----
             sk("policy-soe-valuation", Scope.SECTOR, Source.AUTHORITY,
-                    Set.of(EraCode.AI_BULL, EraCode.REBALANCE),
+                    Set.of(EraCode.AI_CLUSTER, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.09),
-            sk("policy-double-reduction", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NEW_ENERGY),
+            sk("policy-double-reduction", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NING_GROUP),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.12, -0.06),
             sk("policy-plasticizer-liquor", Scope.SECTOR, Source.AUTHORITY,
                     1, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.09, -0.04),
             sk("policy-scallop-migration", Scope.SECTOR, Source.AUTHORITY,
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.10, -0.05),
-            sk("policy-chip-shortage", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NEW_ENERGY),
+            sk("policy-chip-shortage", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NING_GROUP),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.05, 0.12),
-            sk("policy-polysilicon-squeeze", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_BULL),
+            sk("policy-polysilicon-squeeze", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_CLUSTER),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SPIKE_FADE, 0.06, 0.12),
-            sk("policy-guzi-ip-boom", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.REBALANCE),
+            sk("policy-guzi-ip-boom", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SPIKE_FADE, 0.05, 0.10),
             sk("policy-rare-earth-control", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.TRADE_WAR),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.04, 0.09),
             sk("policy-insurance-rate-cut", Scope.SECTOR, Source.AUTHORITY,
-                    Set.of(EraCode.AI_BULL, EraCode.REBALANCE),
+                    Set.of(EraCode.AI_CLUSTER, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.07, -0.03),
-            sk("policy-appliance-trade-in", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.REBALANCE),
+            sk("policy-appliance-trade-in", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.07),
-            sk("policy-express-price-war", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NEW_ENERGY),
+            sk("policy-express-price-war", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NING_GROUP),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, -0.10, -0.04),
-            sk("policy-air-route-halt", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.BLUE_CHIP),
+            sk("policy-air-route-halt", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.PRETTY_FIFTY),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.11, -0.05),
-            sk("policy-ship-order-full", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.REBALANCE),
+            sk("policy-ship-order-full", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.10),
-            sk("policy-compute-voucher", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_BULL),
+            sk("policy-compute-voucher", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.AI_CLUSTER),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.05, 0.12),
-            sk("policy-satellite-network", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NEW_ENERGY),
+            sk("policy-satellite-network", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.NING_GROUP),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SPIKE_FADE, 0.05, 0.10),
-            sk("policy-broker-merger", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.REBALANCE),
+            sk("policy-broker-merger", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.05, 0.10),
             // 大盘：化用 2024 年 9 月末的政策组合拳（与 §4.4 千股涨停日同一条叙事线）
             sk("policy-bazooka-924", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.AI_BULL, EraCode.REBALANCE),
+                    Set.of(EraCode.AI_CLUSTER, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.06),
             // ================= 池③ rumor- ：20 条持股偏置传闻/内幕 =================
             // ---- RUMOR×15（truthProb=0.45，全部 HOLDING_BIASED）----
@@ -340,7 +340,7 @@ public final class EventSkeletons {
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.03, 0.072),
             sk("policy-medical-procure", Scope.SECTOR, Source.AUTHORITY,
                     2, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.024, 0.06),
-            sk("policy-military-budget", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.TRADE_WAR, EraCode.REBALANCE),
+            sk("policy-military-budget", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.TRADE_WAR, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.024, 0.054),
             sk("policy-grain-support", Scope.SECTOR, Source.AUTHORITY,
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.03, 0.06),
@@ -389,29 +389,29 @@ public final class EventSkeletons {
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.07, -0.03),
 
             // ================= 第三批增补（2026-11-14）：牛市前夜、个股与全局大事件 =================
-            // 牛市前夜 8 条只在 BULL_START（部分兼 EUPHORIA/POST_CRASH/AI_BULL）出现；
+            // 牛市前夜 8 条只在 BROKER_DANCE（部分兼 LEVERAGE_BULL/SECOND_DIP/AI_CLUSTER）出现；
             // 第 1 天第一次事件掷骰由 EventFactory 强制从 bull- 前缀里抽一条，
             // 其余时候它们仍按权重参与正常抽取。
-            sk("bull-capital-market-reform", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+            sk("bull-capital-market-reform", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BROKER_DANCE),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.02, 0.04),
             sk("bull-pension-inflow", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.LEVERAGE_BULL),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.018, 0.035),
-            sk("bull-hk-connect-expand", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+            sk("bull-hk-connect-expand", Scope.MARKET, Source.AUTHORITY, Set.of(EraCode.BROKER_DANCE),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
-            sk("bull-broker-merger-wave", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.BULL_START),
+            sk("bull-broker-merger-wave", Scope.SECTOR, Source.AUTHORITY, Set.of(EraCode.BROKER_DANCE),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.04, 0.09),
             sk("bull-local-debt-swap", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.BULL_START, EraCode.POST_CRASH),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.SECOND_DIP),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.015, 0.035),
             sk("bull-consumption-boost", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.BULL_START, EraCode.REBALANCE),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
             sk("bull-tech-fund-iii", Scope.SECTOR, Source.AUTHORITY,
-                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA, EraCode.AI_BULL),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.LEVERAGE_BULL, EraCode.AI_CLUSTER),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.SLOW_DRIFT, 0.03, 0.08),
             sk("bull-margin-record", Scope.MARKET, Source.MEDIA,
-                    Set.of(EraCode.BULL_START, EraCode.EUPHORIA),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.LEVERAGE_BULL),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.BUY_RUMOR, 0.015, 0.035),
 
             // 个股：7 条正向 + 3 条风险，避免整批都往同一个方向推；每条权重 1，不抢老骨架的戏
@@ -438,23 +438,23 @@ public final class EventSkeletons {
 
             // 全局：按纪元落到该发生的时候，避免在牛市里砸科技、在股灾里放降息
             sk("macro-fed-cut", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.BULL_START, EraCode.POST_CRASH, EraCode.BLUE_CHIP,
-                            EraCode.NEW_ENERGY, EraCode.AI_BULL, EraCode.REBALANCE),
+                    Set.of(EraCode.BROKER_DANCE, EraCode.SECOND_DIP, EraCode.PRETTY_FIFTY,
+                            EraCode.NING_GROUP, EraCode.AI_CLUSTER, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     1, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.015, 0.035),
             sk("macro-rmb-depreciation", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.05, -0.02),
             sk("macro-oil-spike", Scope.SECTOR, Source.AUTHORITY,
-                    Set.of(EraCode.TRADE_WAR, EraCode.BLACK_JULY, EraCode.REBALANCE),
+                    Set.of(EraCode.TRADE_WAR, EraCode.SUMMER_CRASH, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, 0.04, 0.09),
             sk("macro-geopolitical-conflict", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.08, -0.04),
             sk("macro-global-tech-selloff", Scope.SECTOR, Source.AUTHORITY,
-                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY),
+                    Set.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.INSTANT, -0.10, -0.05),
             sk("macro-delisting-rules", Scope.MARKET, Source.AUTHORITY,
-                    Set.of(EraCode.TRADE_WAR, EraCode.REBALANCE),
+                    Set.of(EraCode.TRADE_WAR, EraCode.SECOND_DIP_POLICY_BOTTOM),
                     2, TargetSelector.ANY_STOCK, ImpactPattern.OVERSHOOT_REVERT, -0.06, -0.03)
     );
 

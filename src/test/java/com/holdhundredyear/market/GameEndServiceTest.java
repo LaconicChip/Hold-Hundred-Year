@@ -11,13 +11,11 @@ import com.holdhundredyear.market.entity.LoanRecord;
 import com.holdhundredyear.market.entity.SysUser;
 import com.holdhundredyear.market.entity.TradeRecord;
 import com.holdhundredyear.market.entity.UserDailySnapshot;
-import com.holdhundredyear.market.entity.UserEra;
 import com.holdhundredyear.market.entity.StockDailyBar;
 import com.holdhundredyear.market.entity.UserGameState;
 import com.holdhundredyear.market.entity.UserIpoRecord;
 import com.holdhundredyear.market.entity.UserMessage;
 import com.holdhundredyear.market.entity.UserPosition;
-import com.holdhundredyear.market.entity.UserScriptDay;
 import com.holdhundredyear.market.entity.UserStockState;
 import com.holdhundredyear.market.entity.UserTitle;
 import com.holdhundredyear.market.mapper.GameEventMapper;
@@ -25,20 +23,18 @@ import com.holdhundredyear.market.mapper.LoanRecordMapper;
 import com.holdhundredyear.market.mapper.SysUserMapper;
 import com.holdhundredyear.market.mapper.TradeRecordMapper;
 import com.holdhundredyear.market.mapper.UserDailySnapshotMapper;
-import com.holdhundredyear.market.mapper.UserEraMapper;
 import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.market.mapper.UserIpoRecordMapper;
 import com.holdhundredyear.market.mapper.UserMessageMapper;
 import com.holdhundredyear.market.mapper.UserPositionMapper;
-import com.holdhundredyear.market.mapper.UserScriptDayMapper;
 import com.holdhundredyear.market.mapper.StockDailyBarMapper;
 import com.holdhundredyear.market.mapper.UserStockStateMapper;
 import com.holdhundredyear.market.mapper.UserTitleMapper;
-import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.game.model.dto.GameResultDTO;
 import com.holdhundredyear.game.model.dto.TradeDTO;
 import com.holdhundredyear.trade.MarginService;
 import com.holdhundredyear.trade.TradeService;
+import com.holdhundredyear.world.SaveService;
 import com.holdhundredyear.world.WorldSeeder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,21 +47,18 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 终局结算页与重开集成测试（hold_year_test 库，方法级事务自动回滚）。
+ * 终局结算页与存档隔离集成测试（hold_year_test 库，方法级事务自动回滚）。
  * 覆盖 Task 7.2 / spec §12：/api/game/result 双结局汇总（收益率/指数涨幅/段位/
- * 强平流水/曲线/排行榜）与非终局拒绝、/api/game/restart 非终局拒绝、全量清表
- * + 账户与 game_state 复位 + 换种子重播种 + 行情板 evict 重建，重开后可重新开盘。
+ * 强平流水/曲线/排行榜）与非终局拒绝；以及附录 A.6 的新口径——终局后没有「同档再来一局」，
+ * 新建存档是真新建一行：旧档的终局状态、种子、账户与全部按 user_id 分表的数据原样留着。
  */
 @SpringBootTest
 @Transactional
@@ -75,6 +68,9 @@ class GameEndServiceTest {
 
     @Autowired
     private WorldSeeder worldSeeder;
+
+    @Autowired
+    private SaveService saveService;
 
     @Autowired
     private GameEndService gameEndService;
@@ -93,9 +89,6 @@ class GameEndServiceTest {
 
     @Autowired
     private com.holdhundredyear.market.mapper.UserSharkLoanMapper userSharkLoanMapper;
-
-    @Autowired
-    private QuoteBoardRegistry quoteBoardRegistry;
 
     @Autowired
     private UserGameStateMapper userGameStateMapper;
@@ -123,12 +116,6 @@ class GameEndServiceTest {
 
     @Autowired
     private TradeRecordMapper tradeRecordMapper;
-
-    @Autowired
-    private UserEraMapper userEraMapper;
-
-    @Autowired
-    private UserScriptDayMapper userScriptDayMapper;
 
     @Autowired
     private UserIpoRecordMapper userIpoRecordMapper;
@@ -262,96 +249,60 @@ class GameEndServiceTest {
         assertEquals(1, result.getCurve().size(), "only the seeding snapshot exists");
     }
 
+    /**
+     * 「同档再来一局」已删除（spec 附录 A.6）：终局后只有新建存档，而新建是<b>真新建一行</b>——
+     * 旧档的终局状态、种子、账户余额、持仓、流水、消息、事件、称号、打新与高利贷台账必须原样留着。
+     */
     @Test
-    void restartRejectsNonTerminalState() {
-        long userId = seedInMarket();
+    void creatingANewSaveLeavesTheFinishedOneUntouched() {
+        long oldId = seedInMarket();
+        tradeService.buy(oldId, order(1L, 100));
+        marginService.borrow(oldId, asDecimal("50000.00"));
+        sharkService.borrow(oldId, asDecimal("100000.00"));
+        insertEvent(oldId);
+        insertTitle(oldId);
+        insertIpo(oldId);
+        setTerminalState(oldId, "FINISHED", "NORMAL_FINISH", 1, "RETAIL");
+        long oldSeed = gameState(oldId).getWorldSeed();
+        int oldSnapshots = snapshots(oldId).size();
+        int oldStockStates = stockStates(oldId).size();
+        BigDecimal oldBalance = balance(oldId);
 
-        assertCode(ErrorCode.GAME_NOT_FINISHED, () -> gameEndService.restart(userId),
-                "restart must refuse a still-running game");
-        assertEquals(StockDefs.ALL_INSTRUMENTS.size(), stockStates(userId).size(),
-                "a rejected restart must not wipe stock states");
-        assertEquals(1, snapshots(userId).size(), "a rejected restart must not wipe snapshots");
-        assertEquals(0, asDecimal("100000.00").compareTo(balance(userId)),
-                "a rejected restart must not touch the account");
-    }
+        Map<String, Object> session = saveService.create(GameMode.STANDARD);
 
-    @Test
-    void restartWipesAndReseedsWorld() {
-        long userId = seedInMarket();
-        tradeService.buy(userId, order(1L, 100));
-        marginService.borrow(userId, asDecimal("50000.00"));
-        sharkService.borrow(userId, asDecimal("100000.00"));
-        assertEquals(0, asDecimal("100000.00").compareTo(sysUser(userId).getSharkDebt()),
-                "precondition: the shark ledger must be live before the restart");
-        insertEvent(userId);
-        insertTitle(userId);
-        insertIpo(userId);
-        assertFalse(messages(userId).isEmpty(), "precondition: startDay must have left the era notice");
-        setTerminalState(userId, "FINISHED", "NORMAL_FINISH", 1, "RETAIL");
-        long oldSeed = gameState(userId).getWorldSeed();
-        Quote stale = quote(userId, 1L);
-        stale.setCurrent(999.99);
+        long newId = ((Number) session.get("userId")).longValue();
+        assertNotEquals(oldId, newId, "a new save must be a brand-new row, not the finished one");
+        UserGameState fresh = gameState(newId);
+        assertEquals(1, fresh.getCurrentDay(), "the new save starts at day 1");
+        assertEquals("NOT_STARTED", fresh.getMarketState());
+        assertEquals(0, asDecimal("100000.00").compareTo(balance(newId)),
+                "the new save starts with the initial balance");
 
-        gameEndService.restart(userId);
-
-        UserGameState gs = gameState(userId);
-        assertEquals(1, gs.getCurrentDay(), "current day must reset to 1");
-        assertEquals("NOT_STARTED", gs.getMarketState());
-        assertEquals(0, gs.getTickIndex());
-        assertEquals(1000.0, gs.getIndexValue(), 0.0001);
-        assertNull(gs.getPrevTotalAsset(), "prevTotalAsset must be explicitly nulled");
-        assertEquals("NORMAL", gs.getVolRegime());
-        assertEquals("RETAIL", gs.getTier());
-        assertNull(gs.getEndReason(), "endReason must be explicitly nulled");
-        assertNull(gs.getEndDay(), "endDay must be explicitly nulled");
-        assertNotEquals(oldSeed, gs.getWorldSeed().longValue(), "restart must roll a fresh world seed");
-
-        assertEquals(0, asDecimal("100000.00").compareTo(balance(userId)),
-                "the account must reset to the initial balance");
-        assertEquals(0, asDecimal("0.00").compareTo(sysUser(userId).getDebt()),
-                "the debt must reset to zero");
-        assertEquals(0, asDecimal("0.00").compareTo(sysUser(userId).getSharkDebt()),
-                "the shark balance must reset too, or the new run starts already in debt");
-        assertTrue(userSharkLoanMapper.selectList(
+        UserGameState old = gameState(oldId);
+        assertEquals("FINISHED", old.getMarketState(), "the old save must stay finished");
+        assertEquals(oldSeed, old.getWorldSeed().longValue(), "the old world seed must not be re-rolled");
+        assertEquals(0, oldBalance.compareTo(balance(oldId)), "the old account must not be reset");
+        assertEquals(oldSnapshots, snapshots(oldId).size(), "the old snapshots must survive");
+        assertEquals(oldStockStates, stockStates(oldId).size(), "the old stock states must survive");
+        assertEquals(1, positions(oldId).size(), "the old positions must survive");
+        assertEquals(1, records(oldId).size(), "the old trade records must survive");
+        assertFalse(loans(oldId).isEmpty(), "the old loan records must survive");
+        assertFalse(messages(oldId).isEmpty(), "the old messages must survive");
+        assertEquals(1, events(oldId).size(), "the old game events must survive");
+        assertEquals(1, titles(oldId).size(), "the old titles must survive");
+        assertEquals(1, ipos(oldId).size(), "the old ipo records must survive");
+        assertFalse(userSharkLoanMapper.selectList(
                 new LambdaQueryWrapper<com.holdhundredyear.market.entity.UserSharkLoan>()
-                        .eq(com.holdhundredyear.market.entity.UserSharkLoan::getUserId, userId)).isEmpty(),
-                "the shark ledger must be wiped: a fresh world starts with no private loans");
-
-        assertTrue(positions(userId).isEmpty(), "positions must be wiped");
-        assertTrue(records(userId).isEmpty(), "trade records must be wiped");
-        assertTrue(loans(userId).isEmpty(), "loan records must be wiped");
-        assertTrue(messages(userId).isEmpty(), "messages must be wiped");
-        assertTrue(events(userId).isEmpty(), "game events must be wiped");
-        assertTrue(titles(userId).isEmpty(), "titles must be wiped");
-        assertTrue(ipos(userId).isEmpty(), "ipo records must be wiped");
-
-        List<UserDailySnapshot> snapshots = snapshots(userId);
-        assertEquals(1, snapshots.size(), "only the day-0 snapshot must remain after reseeding");
-        assertEquals(0, snapshots.get(0).getGameDay());
-        assertEquals(0, asDecimal("100000.00").compareTo(snapshots.get(0).getNetAsset()));
-
-        List<UserStockState> states = stockStates(userId);
-        assertEquals(StockDefs.ALL_INSTRUMENTS.size(), states.size(), "24 stocks + 3 ETFs must be reseeded");
-        UserStockState stock1 = states.stream()
-                .filter(state -> state.getStockId() == 1L).findFirst().orElse(null);
-        assertNotNull(stock1);
-        assertEquals(0, asDecimal("168.00").compareTo(stock1.getCurrentPrice()),
-                "reseeded stock states must sit at base price");
-        assertEquals(0, asDecimal("168.00").compareTo(stock1.getPrevClose()));
-
-        assertEquals(11, eras(userId).size(), "11 eras must be reseeded");
-        assertFalse(scriptDays(userId).isEmpty(), "script days must be reseeded");
-
-        Quote fresh = quote(userId, 1L);
-        assertEquals(168.0, fresh.getCurrent(), 0.0001,
-                "the poisoned cached board must be evicted and rebuilt from reseeded states");
+                        .eq(com.holdhundredyear.market.entity.UserSharkLoan::getUserId, oldId)).isEmpty(),
+                "the old shark ledger must survive");
     }
 
+    /** 强平流水与日K仍按存档维度清；这里只钉住"新建存档不碰旧档的日K"。 */
     @Test
-    void restartClearsDailyBarsSoTheNewRunDoesNotInheritHistory() {
-        long userId = worldSeeder.seedUser("end_kline1", "$2a$10$bcrypthash");
+    void creatingANewSaveKeepsTheOldDailyBars() {
+        long oldId = worldSeeder.seedUser("end_kline1", "$2a$10$bcrypthash");
         StockDailyBar bar = new StockDailyBar();
-        bar.setUserId(userId);
+        bar.setUserId(oldId);
         bar.setStockId(1L);
         bar.setGameDay(1);
         bar.setOpen(new BigDecimal("168.00"));
@@ -360,38 +311,14 @@ class GameEndServiceTest {
         bar.setClose(new BigDecimal("168.00"));
         bar.setChangePct(0.0);
         stockDailyBarMapper.insert(bar);
-        assertEquals(1L, settledBars(userId), "precondition: one settled bar exists");
+        assertEquals(1L, settledBars(oldId), "precondition: one settled bar exists");
 
-        gameEndService.restart(userId, GameMode.STANDARD);
+        saveService.create(GameMode.QUICK);
 
-        assertEquals(0L, settledBars(userId),
-                "restart must wipe this run's settled bars, otherwise the new run opens with the old K-lines");
-        assertEquals((long) StockDefs.ALL_INSTRUMENTS.size() * PreHistoryDefs.BARS, dailyBars(userId),
-                "what is left must be exactly the new world's own pre-history");
-    }
-
-    @Test
-    void modeIsChosenPerRunAndReseedsTheSchedule() {
-        long userId = worldSeeder.seedUser("end_mode1", "$2a$10$bcrypthash");
-        assertEquals("STANDARD", gameState(userId).getGameMode(), "registration defaults to standard");
-
-        // 还没开过局 → 允许按快速模式重播种：模式一局一选，不在注册那一刻绑死
-        gameEndService.restart(userId, GameMode.QUICK);
-
-        assertEquals("QUICK", gameState(userId).getGameMode(), "mode must be switchable before the first open");
-        int lastEraDay = userEraMapper.selectList(new LambdaQueryWrapper<UserEra>()
-                        .eq(UserEra::getUserId, userId)).stream()
-                .mapToInt(UserEra::getEndDay).max().orElseThrow();
-        assertEquals(36, lastEraDay, "era schedule must be re-rolled for the quick-mode horizon");
-    }
-
-    @Test
-    void restartIsStillRefusedOnceThisRunHasStarted() {
-        long userId = worldSeeder.seedUser("end_mode2", "$2a$10$bcrypthash");
-        marketStateService.startDay(userId);
-
-        assertThrows(BizException.class, () -> gameEndService.restart(userId, GameMode.QUICK),
-                "a run already underway cannot be re-rolled just to change the mode");
+        assertEquals(1L, settledBars(oldId),
+                "the new save must not wipe the old save's settled bars");
+        assertEquals((long) StockDefs.ALL_INSTRUMENTS.size() * PreHistoryDefs.BARS + 1, dailyBars(oldId),
+                "the old save keeps its own pre-history plus the settled day");
     }
 
     /** 本局内（game_day > 1 起）结算落的日K；开局前的历史 K 不在此列。 */
@@ -408,17 +335,20 @@ class GameEndServiceTest {
         return count == null ? 0L : count;
     }
 
+    /** 新建的存档必须是一份能开盘的全新世界（与旧档互不相干）。 */
     @Test
-    void restartThenStartDayResumesTrading() {
-        long userId = seedInMarket();
-        setTerminalState(userId, "FINISHED", "NORMAL_FINISH", 1, "RETAIL");
+    void newSaveOpensItsOwnWorld() {
+        long oldId = seedInMarket();
+        setTerminalState(oldId, "FINISHED", "NORMAL_FINISH", 1, "RETAIL");
 
-        gameEndService.restart(userId);
-        marketStateService.startDay(userId);
+        long newId = ((Number) saveService.create(GameMode.STANDARD).get("userId")).longValue();
+        marketStateService.startDay(newId);
 
-        UserGameState gs = gameState(userId);
+        UserGameState gs = gameState(newId);
         assertEquals("MORNING_OPEN", gs.getMarketState(), "a fresh world must open day 1 for trading");
         assertEquals(1, gs.getCurrentDay());
+        assertEquals("FINISHED", gameState(oldId).getMarketState(),
+                "opening the new save must not resurrect the finished one");
     }
 
     // ---- 造数 helper ----
@@ -523,17 +453,6 @@ class GameEndServiceTest {
         return dto;
     }
 
-    /** 改价 helper：与世界锁互斥后取内存行情（锁协议与被测服务一致）。 */
-    private Quote quote(long userId, long stockId) {
-        ReentrantLock lock = quoteBoardRegistry.worldLock(userId);
-        lock.lock();
-        try {
-            return quoteBoardRegistry.getOrLoad(userId).quote(stockId);
-        } finally {
-            lock.unlock();
-        }
-    }
-
     private UserGameState gameState(long userId) {
         return userGameStateMapper.selectOne(new LambdaQueryWrapper<UserGameState>()
                 .eq(UserGameState::getUserId, userId));
@@ -575,16 +494,6 @@ class GameEndServiceTest {
     private List<TradeRecord> records(long userId) {
         return tradeRecordMapper.selectList(new LambdaQueryWrapper<TradeRecord>()
                 .eq(TradeRecord::getUserId, userId));
-    }
-
-    private List<UserEra> eras(long userId) {
-        return userEraMapper.selectList(new LambdaQueryWrapper<UserEra>()
-                .eq(UserEra::getUserId, userId));
-    }
-
-    private List<UserScriptDay> scriptDays(long userId) {
-        return userScriptDayMapper.selectList(new LambdaQueryWrapper<UserScriptDay>()
-                .eq(UserScriptDay::getUserId, userId));
     }
 
     private List<UserIpoRecord> ipos(long userId) {

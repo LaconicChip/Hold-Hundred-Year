@@ -318,7 +318,8 @@ public class MarketStateService {
         if (previous != null && previous.getEraIndex().equals(current.getEraIndex())) {
             return;
         }
-        EraCode code = EraCode.valueOf(current.getEraCode());
+        // 老存档的 era_code 还是 2026-12 改名前的旧枚举名，走 EraCode.of 做兼容
+        EraCode code = EraCode.of(current.getEraCode());
         notifyPublisher.system(userId, newDay, "纪元切换：" + code.getName(), EraNarratives.narrative(code));
     }
 

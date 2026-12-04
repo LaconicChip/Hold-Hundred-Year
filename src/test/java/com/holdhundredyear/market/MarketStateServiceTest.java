@@ -247,11 +247,11 @@ class MarketStateServiceTest {
         assertEquals(1, msg.getGameDay());
         assertFalse(msg.getIsRead());
         assertNull(msg.getTruthStatus());
-        assertTrue(msg.getTitle().contains(EraCode.BULL_START.getName()),
+        assertTrue(msg.getTitle().contains(EraCode.BROKER_DANCE.getName()),
                 "title must read the era's Chinese name, title=" + msg.getTitle());
-        assertFalse(msg.getTitle().contains("BULL_START"),
+        assertFalse(msg.getTitle().contains("BROKER_DANCE"),
                 "player-facing title must not leak the enum name, title=" + msg.getTitle());
-        assertEquals(EraNarratives.narrative(EraCode.BULL_START), msg.getContent(),
+        assertEquals(EraNarratives.narrative(EraCode.BROKER_DANCE), msg.getContent(),
                 "era notice must carry the era narrative, not a placeholder");
         assertFalse(msg.getContent().contains("占位"), "no placeholder copy may reach players");
     }
@@ -625,25 +625,42 @@ class MarketStateServiceTest {
     }
 
     @Test
-    void startDayOnAutumnCrashGapsEverythingDownWithoutSealing() {
-        long userId = worldSeeder.seedUser("mkt_autumn1", "$2a$10$bcrypthash");
-        int autumnDay = firstScriptDay(userId, ScriptType.AUTUMN_CRASH).getGameDay();
-        assertEquals(GameMode.STANDARD.totalDays(), autumnDay, "autumn crash must close the run");
+    void startDayOnPolicyBottomGapsEverythingUpWithTechFirst() {
+        long userId = worldSeeder.seedUser("mkt_policy1", "$2a$10$bcrypthash");
+        int policyDay = firstScriptDay(userId, ScriptType.POLICY_BOTTOM).getGameDay();
+        assertEquals(GameMode.STANDARD.totalDays(), policyDay, "policy bottom must close the run");
 
-        QuoteBoard board = startDayAt(userId, autumnDay);
+        QuoteBoard board = startDayAt(userId, policyDay);
 
+        Set<Long> tech = StockDefs.ALL.stream()
+                .filter(s -> Set.of("算力", "半导体", "通信").contains(s.sector()))
+                .map(StockDefs.StockDef::id)
+                .collect(Collectors.toSet());
         int gapped = 0;
+        double techSum = 0;
+        double otherSum = 0;
         for (Quote q : board.getQuotes().values()) {
             if (StockDefs.isEtf(q.getStockId()) || q.isHalted()) {
                 continue;
             }
-            assertEquals(SealState.NONE, q.getSealed(), "autumn crash must not seal stock " + q.getStockId());
+            assertEquals(SealState.NONE, q.getSealed(), "policy bottom must not seal stock " + q.getStockId());
             double change = (q.getCurrent() - q.getPrevClose()) / q.getPrevClose();
-            assertTrue(change <= -0.01 && change >= -0.05,
-                    "stock " + q.getStockId() + " autumn open " + change + " outside a mild -1.5%~-3.5% gap");
+            assertTrue(change >= 0.0149 && change <= 0.0351,
+                    "stock " + q.getStockId() + " policy-bottom open " + change
+                            + " outside the +1.5%~+3.5% gap band");
+            if (tech.contains(q.getStockId())) {
+                techSum += change;
+            } else {
+                otherSum += change;
+            }
             gapped++;
         }
-        assertEquals(24, gapped, "every tradable stock must open lower on the final day");
+        assertEquals(24, gapped, "every tradable stock must open higher on the final day");
+        assertTrue(techSum / tech.size() > otherSum / (gapped - tech.size()),
+                "tech must gap higher than the rest: tech=" + techSum / tech.size()
+                        + " others=" + otherSum / (gapped - tech.size()));
+        assertTrue(messages(userId).stream().anyMatch(m -> m.getTitle().contains("政策底兑现")),
+                "the policy bottom has to be announced, it is the closing scene of the run");
     }
 
     @Test

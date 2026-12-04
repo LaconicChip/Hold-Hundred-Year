@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,7 +40,14 @@ class ScriptDaySchedulerTest {
             ScriptType.LIMIT_DOWN_ALL, ScriptType.RESCUE, ScriptType.LIMIT_UP_ALL,
             ScriptType.SANCTION, ScriptType.CRASH_WEEK,
             ScriptType.HOT_STREAK, ScriptType.HALT_SWARM, ScriptType.HUN_DAO,
-            ScriptType.AUTUMN_CRASH);
+            ScriptType.BROKER_LIMIT_UP, ScriptType.MARGIN_MILESTONE, ScriptType.MASS_HALT,
+            ScriptType.CRASH_2, ScriptType.BABY_BOTTOM, ScriptType.CIRCUIT_SUSPENDED,
+            ScriptType.MSCI_INCLUSION, ScriptType.SMALL_CAP_FLASH, ScriptType.TARIFF_LANDED,
+            ScriptType.RETALIATION_LIST, ScriptType.NING_KING_LIMIT_UP, ScriptType.CORE_ASSET_CRASH,
+            ScriptType.LITHIUM_BOOM, ScriptType.HUGE_VOLUME, ScriptType.STORAGE_SUPER_CYCLE,
+            ScriptType.HUNDRED_YUAN_BOOM, ScriptType.COMPUTE_OVERSUPPLY, ScriptType.VIOLENT_REBOUND,
+            ScriptType.MONTH_END_REBOUND, ScriptType.OCTOBER_CRASH, ScriptType.ETF_SUPPORT,
+            ScriptType.POLICY_BOTTOM);
 
     /** 高 β 妖股池（与 ScriptDayScheduler 的口径一致，按 StockDefs 派生）。 */
     private static final Set<Long> HOT_POOL = StockDefs.ALL.stream()
@@ -53,9 +61,14 @@ class ScriptDaySchedulerTest {
     @Test
     void scriptTypeValuesAndDisplayNamesMatchSpecExactly() {
         String[] expectedNames = {"千股涨停", "千股跌停", "救市日", "熔断日", "制裁闪崩", "黑7月崩盘",
-                "妖股连板", "停牌潮", "一字断魂刀", "新股申购", "十月收官崩"};
+                "妖股连板", "停牌潮", "一字断魂刀", "新股申购", "十月收官崩",
+                // 2026-12 纪元重设计新增（附录 A.1），一律追加在末尾
+                "券商集体涨停", "两融破两万亿", "千股停牌", "股灾2.0", "婴儿底反弹", "熔断机制暂停",
+                "MSCI纳入", "小票闪崩", "关税落地", "反制清单", "宁王涨停", "核心资产崩盘", "盐湖提锂",
+                "天量成交", "存储超级周期", "百元股大爆发", "算力过剩", "暴力反弹", "月末反弹",
+                "十月再崩", "ETF托市", "政策底兑现"};
         ScriptType[] types = ScriptType.values();
-        assertEquals(11, types.length);
+        assertEquals(expectedNames.length, types.length);
         for (int i = 0; i < types.length; i++) {
             assertEquals(expectedNames[i], types[i].getName(), "display name of " + types[i]);
         }
@@ -68,10 +81,12 @@ class ScriptDaySchedulerTest {
         assertEquals("HOT_STREAK", types[6].name());
         assertEquals("HALT_SWARM", types[7].name());
         assertEquals("HUN_DAO", types[8].name());
-        // 打新是机制不是名场面，留在最后：同一天既有名场面又有申购时，展示顺序不能变
+        // 打新是机制不是名场面，留在第 10 位：同一天既有名场面又有申购时，展示顺序不能变
         assertEquals("IPO", types[9].name());
-        // 收官崩固定落在最后一天，排在最末不会挤动任何既有类型的同日展示顺序
+        // 十月收官崩已停用（新排期不再产生），枚举留着是为了老存档的行仍能解析
         assertEquals("AUTUMN_CRASH", types[10].name());
+        // 新类型必须全部追加在旧类型之后：插中间会挪动同日多剧本的处理顺序
+        assertEquals("POLICY_BOTTOM", types[types.length - 1].name());
     }
 
     /**
@@ -306,7 +321,7 @@ class ScriptDaySchedulerTest {
             }
             for (ScriptType type : List.of(ScriptType.CIRCUIT_BREAKER, ScriptType.LIMIT_DOWN_ALL,
                     ScriptType.RESCUE, ScriptType.LIMIT_UP_ALL, ScriptType.SANCTION,
-                    ScriptType.CRASH_WEEK, ScriptType.IPO, ScriptType.AUTUMN_CRASH)) {
+                    ScriptType.CRASH_WEEK, ScriptType.IPO, ScriptType.POLICY_BOTTOM)) {
                 assertTrue(ofType(days, type).size() >= 1,
                         "seed " + seed + " quick mode lost script type " + type);
             }
@@ -384,26 +399,78 @@ class ScriptDaySchedulerTest {
     }
 
     /**
-     * 十月收官崩固定在最后一天，且只给开盘跳空区间（不给 sealRatio——它不封板），
-     * 两种模式都不许漏。现实里十月也是跌着收尾，但没有七月那么惨。
+     * 政策底兑现固定在最后一天（附录 A.0/A.1），取代原来的十月收官崩；新排期不再产生 AUTUMN_CRASH。
      */
     @Test
-    void autumnCrashAlwaysLandsOnTheFinalDayWithBoundedGaps() {
+    void policyBottomAlwaysLandsOnTheFinalDayAndAutumnCrashIsRetired() {
         for (GameMode mode : GameMode.values()) {
             for (long seed = 1; seed <= MAX_SEED; seed++) {
                 List<ScriptDayInstance> days = scheduler.roll(seed, eraScheduler.roll(seed, mode), mode);
-                List<ScriptDayInstance> autumn = ofType(days, ScriptType.AUTUMN_CRASH);
-                assertEquals(1, autumn.size(), "mode " + mode + " seed " + seed + " autumn crash count");
-                assertEquals(mode.totalDays(), autumn.get(0).gameDay(),
-                        "mode " + mode + " seed " + seed + " autumn crash must close the run");
-                JsonNode params = MAPPER.readTree(autumn.get(0).paramsJson());
-                assertTrue(params.has("gapMin") && params.has("gapMax"),
-                        "mode " + mode + " seed " + seed + " autumn crash needs gapMin/gapMax");
-                double gapMin = params.get("gapMin").asDouble();
-                double gapMax = params.get("gapMax").asDouble();
-                assertTrue(gapMin > 0 && gapMin <= gapMax && gapMax <= 0.05,
-                        "mode " + mode + " seed " + seed + " autumn gaps " + gapMin + ".." + gapMax
-                                + " must stay a mild open");
+                List<ScriptDayInstance> policy = ofType(days, ScriptType.POLICY_BOTTOM);
+                assertEquals(1, policy.size(), "mode " + mode + " seed " + seed + " policy bottom count");
+                assertEquals(mode.totalDays(), policy.get(0).gameDay(),
+                        "mode " + mode + " seed " + seed + " policy bottom must close the run");
+                assertTrue(ofType(days, ScriptType.AUTUMN_CRASH).isEmpty(),
+                        "mode " + mode + " seed " + seed + " AUTUMN_CRASH must no longer be scheduled");
+            }
+        }
+    }
+
+    /**
+     * 各纪元专属剧本日（附录 A.1）：标准模式每个纪元都要有自己的名场面，
+     * 且必须落在所属纪元内（收官日除外——政策底兑现固定在最后一天）。
+     */
+    @Test
+    void everyEraKeepsItsOwnSetPieceInsideItsSpan() {
+        Map<ScriptType, Set<Integer>> erasOfType = new LinkedHashMap<>();
+        // 券商集体涨停在纪元 1（中后段）与纪元 4（末段）各一次，其余都是单一纪元的专属日
+        erasOfType.put(ScriptType.BROKER_LIMIT_UP, Set.of(1, 4));
+        erasOfType.put(ScriptType.MARGIN_MILESTONE, Set.of(2));
+        erasOfType.put(ScriptType.MASS_HALT, Set.of(3));
+        erasOfType.put(ScriptType.CRASH_2, Set.of(4));
+        erasOfType.put(ScriptType.BABY_BOTTOM, Set.of(4));
+        erasOfType.put(ScriptType.CIRCUIT_SUSPENDED, Set.of(5));
+        erasOfType.put(ScriptType.MSCI_INCLUSION, Set.of(6));
+        erasOfType.put(ScriptType.SMALL_CAP_FLASH, Set.of(6));
+        erasOfType.put(ScriptType.TARIFF_LANDED, Set.of(7));
+        erasOfType.put(ScriptType.RETALIATION_LIST, Set.of(7));
+        erasOfType.put(ScriptType.NING_KING_LIMIT_UP, Set.of(8));
+        erasOfType.put(ScriptType.CORE_ASSET_CRASH, Set.of(8));
+        erasOfType.put(ScriptType.LITHIUM_BOOM, Set.of(8));
+        erasOfType.put(ScriptType.HUGE_VOLUME, Set.of(9));
+        erasOfType.put(ScriptType.STORAGE_SUPER_CYCLE, Set.of(9));
+        erasOfType.put(ScriptType.HUNDRED_YUAN_BOOM, Set.of(9));
+        erasOfType.put(ScriptType.COMPUTE_OVERSUPPLY, Set.of(10));
+        erasOfType.put(ScriptType.MONTH_END_REBOUND, Set.of(10));
+        erasOfType.put(ScriptType.OCTOBER_CRASH, Set.of(11));
+        for (long seed = 1; seed <= MAX_SEED; seed++) {
+            List<EraInstance> eras = eraScheduler.roll(seed);
+            List<ScriptDayInstance> days = scheduler.roll(seed, eras);
+            for (Map.Entry<ScriptType, Set<Integer>> entry : erasOfType.entrySet()) {
+                List<ScriptDayInstance> rows = ofType(days, entry.getKey());
+                assertTrue(!rows.isEmpty(), "seed " + seed + " lost set piece " + entry.getKey());
+                for (ScriptDayInstance row : rows) {
+                    boolean inside = entry.getValue().stream().anyMatch(index -> {
+                        EraInstance era = eras.get(index - 1);
+                        return row.gameDay() >= era.startDay() && row.gameDay() <= era.endDay();
+                    });
+                    assertTrue(inside, "seed " + seed + " " + entry.getKey() + " day " + row.gameDay()
+                            + " outside its era(s) " + entry.getValue());
+                }
+            }
+            // 暴力反弹必须晚于最后一个崩盘日（崩盘 → 反弹的叙事顺序）
+            int lastCrash = ofType(days, ScriptType.CRASH_WEEK).stream()
+                    .mapToInt(ScriptDayInstance::gameDay).max().orElse(0);
+            for (ScriptDayInstance rebound : ofType(days, ScriptType.VIOLENT_REBOUND)) {
+                assertTrue(rebound.gameDay() > lastCrash, "seed " + seed + " violent rebound day "
+                        + rebound.gameDay() + " must follow the last crash day " + lastCrash);
+            }
+            // 婴儿底反弹必须是股灾 2.0 的次日
+            int lastCrash2 = ofType(days, ScriptType.CRASH_2).stream()
+                    .mapToInt(ScriptDayInstance::gameDay).max().orElse(0);
+            for (ScriptDayInstance baby : ofType(days, ScriptType.BABY_BOTTOM)) {
+                assertEquals(lastCrash2 + 1, baby.gameDay(),
+                        "seed " + seed + " the baby-bottom rally must be the day after 股灾2.0");
             }
         }
     }

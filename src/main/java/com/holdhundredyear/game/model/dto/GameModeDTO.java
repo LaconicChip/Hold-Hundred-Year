@@ -10,7 +10,7 @@ import lombok.Data;
 @Data
 public class GameModeDTO {
 
-    /** 模式代码（STANDARD/QUICK），重开时回传给 POST /api/game/restart。 */
+    /** 模式代码（STANDARD/QUICK），新建存档时回传给 POST /api/saves。 */
     private String code;
 
     /** 模式名（选择器按钮标题）。 */

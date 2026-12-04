@@ -17,8 +17,19 @@ import java.util.Random;
  * 时间表与强度参数（纯函数、无状态）。分界点写在"36 交易日/年"的基准日历里，
  * 掷点时按本局 {@code GameMode.getDaysPerYear()} 等比映射——加一档节奏就是 GameMode 加一行，
  * 不再往 GameConstants 里塞"当前节奏"常量（那些已于 2026-09-29 删除）。
- * 随机数消费顺序固定：年分界点（年1 b1,b2,b3 → 年2 len5,b → 年3 c1,c2,c3），
- * 再按纪元 1..11 依次掷 muMkt 与各板块系数（按 EraDefs 声明顺序）。
+ *
+ * <p>随机数消费顺序固定（同种子必得同结果）：
+ * <ol>
+ *   <li>年分界点：年1 b1,b2,b3 → 年2 len5,b → 年3 c1,c2,c3；</li>
+ *   <li>按纪元 1..11 依次、纪元内按段 1..n 依次：每段先掷占比（1 个 double）→ μ（1 个 double）
+ *       → 各板块系数（按 EraDefs 声明顺序，每个 1 个 double）。</li>
+ * </ol>
+ * 占比掷完按各段之和归一（单段纪元恒为 1.0），所以同种子同结果不依赖纪元长度。
+ *
+ * <p><b>分段 μ（附录 A.2）</b>：{@link EraInstance#segments()} 携带本局掷出的各段，
+ * {@link EraInstance#segmentFor(int)} 按当日在纪元内的相对位置选段；
+ * {@code muMkt}/{@code sectorCoefs} 保留首段（params_json 兼容旧读法），
+ * 没有 segments 的旧实例（手工构造/老数据）回退成"整段用 muMkt"。
  */
 public class EraScheduler {
 
@@ -31,19 +42,105 @@ public class EraScheduler {
 
     /**
      * 纪元 3（股灾降临）的专属长度下限 = 4 天：股灾戏码要排"≥2 天千股跌停 → 救市 → 次日千股涨停"，
-     * 少一天就会出两种难看结果：要么涨停漏到下一个纪元的第一格（玩家在"灾后震荡"开局看到千股涨停），
+     * 少一天就会出两种难看结果：要么涨停漏到下一个纪元的第一格（玩家在"二次探底"开局看到千股涨停），
      * 要么只剩一天跌停、股灾演成一日游。快速模式年长减半到 12 天，这条下限尤其要守住
      * （年1 四段 2+2+4+2 = 10 ≤ 12，抖动仍有 2 天余量）。
      */
     private static final int CRASH_CHAIN_MIN_ERA_LEN = 4;
 
-    public record EraInstance(int eraIndex, EraCode code, int startDay, int endDay,
-                              double muMkt, Map<String, Double> sectorCoefs) {
+    /**
+     * 纪元 11（二次探底·政策底）在标准模式下的长度下限 = 4 天：它要装下"9 月磨底 / 10 月再崩 ×2 /
+     * 11 月政策底"三段，末段还压着收官日；压到 3 天就只剩一次再崩，政策底成了空中楼阁。
+     * 快速模式按档案自己的最短纪元长度（2 天）走，不额外抬。
+     */
+    private static final int POLICY_BOTTOM_MIN_ERA_LEN = 4;
 
+    /** 本局掷出的一段：占比（已归一）+ 该段市场 μ + 该段板块系数。 */
+    public record Segment(double share, double muMkt, Map<String, Double> sectorCoefs) {
+    }
+
+    public record EraInstance(int eraIndex, EraCode code, int startDay, int endDay,
+                              double muMkt, Map<String, Double> sectorCoefs, List<Segment> segments) {
+
+        /** 兼容旧构造（无 segments）：整段沿用 muMkt/sectorCoefs。 */
+        public EraInstance(int eraIndex, EraCode code, int startDay, int endDay,
+                           double muMkt, Map<String, Double> sectorCoefs) {
+            this(eraIndex, code, startDay, endDay, muMkt, sectorCoefs, List.of());
+        }
+
+        /** 本局各段；没有 segments（旧存档/手工构造）时回退成单段，μ 与板块系数取 muMkt/sectorCoefs。 */
+        public List<Segment> segmentsOrFallback() {
+            return segments.isEmpty() ? List.of(new Segment(1.0, muMkt, sectorCoefs)) : segments;
+        }
+
+        /**
+         * day 落在哪一段：按该日在纪元内的相对位置（0 ≤ pos &lt; 1）与各段占比（已归一）比较，
+         * 落在边界上归后一段。day 越界时夹到纪元内（不抛，恢复路径不该因为日期脏数据炸掉）。
+         */
+        public Segment segmentFor(int day) {
+            List<Segment> all = segmentsOrFallback();
+            if (all.size() == 1) {
+                return all.get(0);
+            }
+            int len = Math.max(1, endDay - startDay + 1);
+            int clamped = Math.min(Math.max(day, startDay), endDay);
+            double pos = (clamped - startDay) / (double) len;
+            double cumulative = 0.0;
+            for (int i = 0; i < all.size(); i++) {
+                cumulative += all.get(i).share();
+                if (pos < cumulative || i == all.size() - 1) {
+                    return all.get(i);
+                }
+            }
+            return all.get(all.size() - 1);
+        }
+
+        /** day 落在第几段（0 起；单段恒为 0）。 */
+        public int segmentIndexFor(int day) {
+            List<Segment> all = segmentsOrFallback();
+            Segment target = segmentFor(day);
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i) == target) {
+                    return i;
+                }
+            }
+            return 0;
+        }
+
+        /**
+         * 第 index 段覆盖的交易日区间 {@code [lo, hi]}（含）；该段在本局一天都没占上时返回 null。
+         * 逐日按 {@link #segmentIndexFor(int)} 归类，与引擎选段口径完全一致
+         * （剧本日要落在"10 月再崩"那一段，不能自己再算一遍边界）。
+         */
+        public int[] segmentDayRange(int index) {
+            int lo = Integer.MAX_VALUE;
+            int hi = Integer.MIN_VALUE;
+            for (int day = startDay; day <= endDay; day++) {
+                if (segmentIndexFor(day) == index) {
+                    lo = Math.min(lo, day);
+                    hi = Math.max(hi, day);
+                }
+            }
+            return lo == Integer.MAX_VALUE ? null : new int[]{lo, hi};
+        }
+
+        /**
+         * params_json：保留 muMkt/sectorCoefs（首段），新增 segments 数组（每段 share/muMkt/sectorCoefs）。
+         * 旧读法只看前两个键，所以老工具与老存档不受影响。
+         */
         public String paramsJson() {
             Map<String, Object> params = new LinkedHashMap<>();
             params.put("muMkt", muMkt);
             params.put("sectorCoefs", sectorCoefs);
+            List<Map<String, Object>> segs = new ArrayList<>();
+            for (Segment segment : segmentsOrFallback()) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("share", segment.share());
+                one.put("muMkt", segment.muMkt());
+                one.put("sectorCoefs", segment.sectorCoefs());
+                segs.add(one);
+            }
+            params.put("segments", segs);
             return MAPPER.writeValueAsString(params);
         }
     }
@@ -67,7 +164,9 @@ public class EraScheduler {
         // 每段的长度下限：年1 第三段（纪元3）要装下三天连戏，单独抬高
         int[] y1Min = {minEraLen, minEraLen, CRASH_CHAIN_MIN_ERA_LEN, minEraLen};
         int[] y2Min = {minEraLen, minEraLen, minEraLen};
-        int[] y3Min = {minEraLen, minEraLen, minEraLen, minEraLen};
+        // 年3 末段（纪元 11）标准模式要装下三段 μ + 收官日，单独抬到 4 天
+        int era11Min = gameMode == GameMode.STANDARD ? POLICY_BOTTOM_MIN_ERA_LEN : minEraLen;
+        int[] y3Min = {minEraLen, minEraLen, minEraLen, era11Min};
         int[] y1 = clampBoundaries(year1Start, year1End, y1Min,
                 scale(11 + r.nextInt(7) - 3, gameMode),
                 scale(21 + r.nextInt(5) - 2, gameMode),
@@ -77,11 +176,11 @@ public class EraScheduler {
         int[] y2 = clampBoundaries(year2Start, year2End, y2Min,
                 year2Start + len5,
                 scale(56 + r.nextInt(7) - 3, gameMode));
-        // 年3 分界基准 84/96/104，抖动 ±2/±2/±1
+        // 年3 分界基准 84/95/102（2026-12 纪元重设计：原 84/96/104，给纪元 11 腾长度），抖动 ±2/±2/±1
         int[] y3 = clampBoundaries(year3Start, year3End, y3Min,
                 scale(84 + r.nextInt(5) - 2, gameMode),
-                scale(96 + r.nextInt(5) - 2, gameMode),
-                scale(104 + r.nextInt(3) - 1, gameMode));
+                scale(95 + r.nextInt(5) - 2, gameMode),
+                scale(102 + r.nextInt(3) - 1, gameMode));
 
         int[][] spans = {
                 {year1Start, y1[0] - 1},
@@ -99,27 +198,50 @@ public class EraScheduler {
         List<EraInstance> eras = new ArrayList<>(11);
         for (int i = 0; i < spans.length; i++) {
             EraDefs.EraDef def = EraDefs.ALL.get(i);
-            // EraDefs 的 mu/板块区间是"相对强度"档案，落到每跳漂移前统一乘标定系数
-            //（GameConstants.ERA_DRIFT_SCALE）：既要让主线压得住 5% 的日噪声（0.12 现值），
-            // 又不能回到"最热板块单日 +27%、天天贴板"的旧档。掷骰顺序不变，所以同种子仍是同一批纪元。
-            double muMkt = uniform(r, def.muMin(), def.muMax()) * GameConstants.ERA_DRIFT_SCALE;
-            Map<String, Double> sectorCoefs = new LinkedHashMap<>();
-            for (Map.Entry<String, EraDefs.SectorRange> e : def.sectorRanges().entrySet()) {
-                // 板块系数只负责相对强弱：额外乘 SECTOR_COEF_SCALE（1.35），保留"领涨/领跌"
-                // 的可见度；指数方向交给 muMkt，不再用 driftOffset 做等权中性化。
-                sectorCoefs.put(e.getKey(), uniform(r, e.getValue().min(), e.getValue().max())
-                        * GameConstants.ERA_DRIFT_SCALE * GameConstants.SECTOR_COEF_SCALE);
-            }
+            List<Segment> segments = rollSegments(r, def);
+            // muMkt/sectorCoefs 保留首段：params_json 的旧读法与 EventFactory/NpcService 的纪元级判断都认它
+            Segment first = segments.get(0);
             eras.add(new EraInstance(def.eraIndex(), def.code(), spans[i][0], spans[i][1],
-                    muMkt, sectorCoefs));
+                    first.muMkt(), first.sectorCoefs(), segments));
         }
         return eras;
     }
 
     /**
-     * 安全网：按升序裁剪分界点，保证每段长度 >= 本局最短纪元长度且末段同样满足。
-     * 在当前抖动幅度下数学上恒为恒等变换，仅作防御。
+     * 按段掷骰：每段固定消费 1（占比）+ 1（μ）+ 板块个数（系数）个 double，
+     * 顺序按 EraDefs 声明；占比掷完按总和归一，单段纪元恒为 1.0。
      */
+    private static List<Segment> rollSegments(Random r, EraDefs.EraDef def) {
+        List<EraDefs.SegmentDef> defs = def.segments();
+        double[] shares = new double[defs.size()];
+        double[] mus = new double[defs.size()];
+        List<Map<String, Double>> coefs = new ArrayList<>(defs.size());
+        double shareSum = 0.0;
+        for (int s = 0; s < defs.size(); s++) {
+            EraDefs.SegmentDef segDef = defs.get(s);
+            shares[s] = uniform(r, segDef.shareMin(), segDef.shareMax());
+            shareSum += shares[s];
+            // EraDefs 的 mu/板块区间是"相对强度"档案，落到每跳漂移前统一乘标定系数
+            //（GameConstants.ERA_DRIFT_SCALE）：既要让主线压得住 5% 的日噪声，
+            // 又不能回到"最热板块单日 +27%、天天贴板"的旧档。
+            mus[s] = uniform(r, segDef.muMin(), segDef.muMax()) * GameConstants.ERA_DRIFT_SCALE;
+            Map<String, Double> sectorCoefs = new LinkedHashMap<>();
+            for (Map.Entry<String, EraDefs.SectorRange> e : segDef.sectorRanges().entrySet()) {
+                // 板块系数只负责相对强弱：额外乘 SECTOR_COEF_SCALE（1.35），保留"领涨/领跌"
+                // 的可见度；指数方向交给 muMkt，不再用 driftOffset 做等权中性化。
+                sectorCoefs.put(e.getKey(), uniform(r, e.getValue().min(), e.getValue().max())
+                        * GameConstants.ERA_DRIFT_SCALE * GameConstants.SECTOR_COEF_SCALE);
+            }
+            coefs.add(sectorCoefs);
+        }
+        List<Segment> segments = new ArrayList<>(defs.size());
+        for (int s = 0; s < defs.size(); s++) {
+            segments.add(new Segment(shareSum > 0 ? shares[s] / shareSum : 1.0 / defs.size(),
+                    mus[s], coefs.get(s)));
+        }
+        return List.copyOf(segments);
+    }
+
     /**
      * 把基准日历（{@value #BASE_YEAR_DAYS} 交易日/年）里的某一天，等比映射到当前年长
      * 日历中同一相对位置。抖动在映射前叠加，故随机数消费顺序与基准版本完全一致。
@@ -144,7 +266,8 @@ public class EraScheduler {
     /**
      * 安全网：按升序裁剪分界点。每段长度不得小于该段自己的下限（{@code minLens} 逐段给出，
      * 段数 = 分界点数 + 1，末段也算），并且每挪一个分界点都要给后面所有段留够总天数。
-     * 在当前抖动幅度下多数情况是恒等变换，仅作防御——纪元3 的三天连戏下限就靠它兜住。
+     * 在当前抖动幅度下多数情况是恒等变换，仅作防御——纪元3 的三天连戏下限与纪元 11 的
+     * 政策底下限就靠它兜住。
      */
     private static int[] clampBoundaries(int yearStart, int yearEnd, int[] minLens, int... raw) {
         int[] boundaries = new int[raw.length];

@@ -119,13 +119,13 @@ class IpoServiceTest {
 
     @Test
     void winRateValuesMatchSpec() {
-        assertEquals(0.22, IpoService.winRate(EraCode.EUPHORIA), 1e-9);
-        assertEquals(0.28, IpoService.winRate(EraCode.NEW_ENERGY), 1e-9);
-        assertEquals(0.28, IpoService.winRate(EraCode.AI_BULL), 1e-9);
-        for (EraCode bear : List.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY, EraCode.CIRCUIT_BREAKER)) {
+        assertEquals(0.22, IpoService.winRate(EraCode.LEVERAGE_BULL), 1e-9);
+        assertEquals(0.28, IpoService.winRate(EraCode.NING_GROUP), 1e-9);
+        assertEquals(0.28, IpoService.winRate(EraCode.AI_CLUSTER), 1e-9);
+        for (EraCode bear : List.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH, EraCode.CIRCUIT_BREAKER)) {
             assertEquals(0.35, IpoService.winRate(bear), 1e-9, "win rate of " + bear);
         }
-        for (EraCode other : List.of(EraCode.BULL_START, EraCode.POST_CRASH, EraCode.BLUE_CHIP, EraCode.REBALANCE)) {
+        for (EraCode other : List.of(EraCode.BROKER_DANCE, EraCode.SECOND_DIP, EraCode.PRETTY_FIFTY, EraCode.SECOND_DIP_POLICY_BOTTOM)) {
             assertEquals(0.30, IpoService.winRate(other), 1e-9, "win rate of " + other);
         }
     }
@@ -133,24 +133,24 @@ class IpoServiceTest {
     @Test
     void rollBoardsStayInEraBand() {
         Random rng = new Random(42L);
-        assertBoardsIn(EraCode.EUPHORIA, rng, 6, 12, 500, "疯牛 6~12");
-        assertBoardsIn(EraCode.NEW_ENERGY, rng, 3, 6, 500, "结构牛新能源 3~6");
-        assertBoardsIn(EraCode.AI_BULL, rng, 3, 6, 500, "结构牛AI 3~6");
-        for (EraCode bear : List.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.BLACK_JULY, EraCode.CIRCUIT_BREAKER)) {
+        assertBoardsIn(EraCode.LEVERAGE_BULL, rng, 6, 12, 500, "疯牛 6~12");
+        assertBoardsIn(EraCode.NING_GROUP, rng, 3, 6, 500, "结构牛新能源 3~6");
+        assertBoardsIn(EraCode.AI_CLUSTER, rng, 3, 6, 500, "结构牛AI 3~6");
+        for (EraCode bear : List.of(EraCode.CRASH, EraCode.TRADE_WAR, EraCode.SUMMER_CRASH, EraCode.CIRCUIT_BREAKER)) {
             assertBoardsIn(bear, rng, 0, 2, 500, "熊市 0~2");
         }
-        for (EraCode other : List.of(EraCode.BULL_START, EraCode.POST_CRASH, EraCode.BLUE_CHIP, EraCode.REBALANCE)) {
+        for (EraCode other : List.of(EraCode.BROKER_DANCE, EraCode.SECOND_DIP, EraCode.PRETTY_FIFTY, EraCode.SECOND_DIP_POLICY_BOTTOM)) {
             assertBoardsIn(other, rng, 0, 4, 500, "普涨/震荡 0~4");
         }
     }
 
     @Test
     void breaksIssueOnlyInBearWithZeroBoards() {
-        assertFalse(IpoService.breaksIssue(EraCode.BULL_START, 0), "non-bear must not break at 0 boards");
-        assertFalse(IpoService.breaksIssue(EraCode.EUPHORIA, 0), "bull must not break");
+        assertFalse(IpoService.breaksIssue(EraCode.BROKER_DANCE, 0), "non-bear must not break at 0 boards");
+        assertFalse(IpoService.breaksIssue(EraCode.LEVERAGE_BULL, 0), "bull must not break");
         assertTrue(IpoService.breaksIssue(EraCode.CRASH, 0), "bear with 0 boards must break");
         assertTrue(IpoService.breaksIssue(EraCode.TRADE_WAR, 0), "bear with 0 boards must break");
-        assertTrue(IpoService.breaksIssue(EraCode.BLACK_JULY, 0), "bear with 0 boards must break");
+        assertTrue(IpoService.breaksIssue(EraCode.SUMMER_CRASH, 0), "bear with 0 boards must break");
         assertTrue(IpoService.breaksIssue(EraCode.CIRCUIT_BREAKER, 0), "bear with 0 boards must break");
         assertFalse(IpoService.breaksIssue(EraCode.CRASH, 1), "bear with 1 board must not break");
     }
@@ -214,7 +214,7 @@ class IpoServiceTest {
     @Test
     void lotteryTransitionsSubscribedToTerminalStatus() {
         long userId = seedInMarket();
-        forceEra(userId, EraCode.BULL_START);
+        forceEra(userId, EraCode.BROKER_DANCE);
         UserScriptDay sd = insertIpo(userId, 1, "雷霆安防", 10.0);
         UserIpoRecord rec = ipoService.subscribe(userId, sd.getId());
         setCurrentDay(userId, 3);
@@ -229,7 +229,7 @@ class IpoServiceTest {
     @Test
     void insufficientCashNeverBecomesPaid() {
         long userId = seedInMarket();
-        forceEra(userId, EraCode.BULL_START);
+        forceEra(userId, EraCode.BROKER_DANCE);
         UserScriptDay sd = insertIpo(userId, 1, "雷霆安防", 10.0);
         UserIpoRecord rec = ipoService.subscribe(userId, sd.getId());
         setBalance(userId, BigDecimal.ZERO);
@@ -279,7 +279,7 @@ class IpoServiceTest {
     @Test
     void listingCreditsSellProceedsAndProfitEqualsBalanceDelta() {
         long userId = seedInMarket();
-        forceEra(userId, EraCode.BULL_START);
+        forceEra(userId, EraCode.BROKER_DANCE);
         UserScriptDay sd = insertIpo(userId, 1, "雷霆安防", 10.0);
         long lotSeed = seedWin("ipoLottery" + sd.getId(), 0.30);
         setWorldSeed(userId, lotSeed);
@@ -328,7 +328,7 @@ class IpoServiceTest {
     @Test
     void fullIpoRoundTripDoesNotGrowStockState() {
         long userId = seedInMarket();
-        forceEra(userId, EraCode.BULL_START);
+        forceEra(userId, EraCode.BROKER_DANCE);
         UserScriptDay sd = insertIpo(userId, 1, "雷霆安防", 10.0);
         setWorldSeed(userId, seedWin("ipoLottery" + sd.getId(), 0.30));
         UserIpoRecord rec = ipoService.subscribe(userId, sd.getId());

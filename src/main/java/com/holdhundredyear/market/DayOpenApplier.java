@@ -59,6 +59,24 @@ class DayOpenApplier {
      */
     private static final double CRASH_BROAD_FACTOR = 0.7;
 
+    /** 科技板块（算力/半导体/通信）：十月再崩与政策底兑现的"科技优先"口径。 */
+    private static final Set<String> TECH_SECTORS = Set.of("算力", "半导体", "通信");
+
+    /** 漂亮50 的蓝筹口径（MSCI 纳入的受益方向）。 */
+    private static final Set<String> BLUE_CHIP_SECTORS = Set.of("白酒", "家电", "医药", "保险", "银行");
+
+    /** 2021 核心资产（茅指数）口径：核心资产崩盘砸的就是这三块。 */
+    private static final Set<String> CORE_ASSET_SECTORS = Set.of("白酒", "家电", "医药");
+
+    /** 高 β（≥1.2）小票池：小票闪崩砸的就是它们（与妖股三幕同一口径，按 StockDefs 派生）。 */
+    private static final Set<Long> HIGH_BETA_IDS = StockDefs.ALL.stream()
+            .filter(s -> s.beta() >= 1.2)
+            .map(StockDef::id)
+            .collect(Collectors.toUnmodifiableSet());
+
+    /** "百元股"口径：昨收 ≥ 50 元的股票（本局价格带 4.5~168 元，50 元以上是高价那一档）。 */
+    private static final double HUNDRED_YUAN_FLOOR = 50.0;
+
     private static final Map<Long, String> SECTOR_BY_STOCK_ID = StockDefs.ALL.stream()
             .collect(Collectors.toUnmodifiableMap(StockDef::id, StockDef::sector));
 
@@ -151,11 +169,17 @@ class DayOpenApplier {
         if (scriptDays.isEmpty()) {
             return;
         }
-        // 前置：停牌潮要先落地。它和"千股跌停"排在同一天，若按声明顺序让跌停先钉板，
-        // 这批连板妖股会被一起钉成跌停板，"停牌躲股灾、复牌再补跌"那一幕就演不成了。
+        // 2026-12 新增剧本日共用一条按天重播种的随机流（盐 "erascript"+day）：
+        // 剧本日行按 ScriptType 声明顺序处理，消费顺序固定，同种子同日必得同结果。
+        Random eraRng = WorldRandom.of(worldSeed, "erascript" + newDay);
+        // 前置：停牌类剧本（停牌潮、千股停牌）必须先于任何钉板落地。它和"千股跌停"排在同一天，
+        // 若按声明顺序让跌停先钉板，这批票会被一起钉成跌停板，"停牌躲股灾、复牌再补跌"那一幕就演不成了。
         for (UserScriptDay scriptDay : scriptDays) {
-            if (ScriptType.HALT_SWARM.name().equals(scriptDay.getScriptType())) {
+            ScriptType preType = ScriptType.valueOf(scriptDay.getScriptType());
+            if (preType == ScriptType.HALT_SWARM) {
                 haltHotSwarm(userId, board, MAPPER.readTree(scriptDay.getParamsJson()), newDay);
+            } else if (preType == ScriptType.MASS_HALT) {
+                haltMass(userId, board, MAPPER.readTree(scriptDay.getParamsJson()), newDay, eraRng);
             }
         }
         Random shuffleRng = WorldRandom.of(worldSeed, "script" + newDay);
@@ -200,8 +224,280 @@ class DayOpenApplier {
                 case IPO -> {
                     // IPO 由打新流程处理（Phase 9.2）。
                 }
+                // ---- 2026-12 纪元重设计新增（附录 A.1）----
+                case BROKER_LIMIT_UP -> {
+                    sealSectors(userId, board, Set.of("券商"), SealState.UP);
+                    notice(userId, newDay, "券商集体涨停",
+                            "券商板块开盘即封涨停——这一轮行情的发动机，今天踩到了油门。");
+                }
+                case MARGIN_MILESTONE -> {
+                    // 依据：两融破 2 万亿是情绪里程碑，不是国家队入场，量级比救市日（+2%~+4%）小一档；
+                    // 2026-12-04 为守住有机贴板绝对量闸门再收一档（+0.7%~+1.4%）。
+                    marketShock(board, 0.007, 0.014, 1.0, eraRng);
+                    notice(userId, newDay, "两融余额破两万亿",
+                            "融资余额第一次站上两万亿，杠杆资金还在往里冲。");
+                }
+                case MASS_HALT -> {
+                    // 已在上面的前置阶段落地（停牌必须先于钉板，顺序要求，不看声明次序）
+                }
+                case CRASH_2 -> {
+                    // 依据：股灾 2.0 的量级介于收官崩（-1.5%~-3.5% 跳空）与黑7月崩盘日（钉板）之间；
+                    // 2026-12-04 为保整体偏牛再收一档（跳空 -1.5%~-3.2%），仍是"重演跌停"级别。
+                    gapAllStocks(userId, board, 0.015, 0.032, -1.0, eraRng);
+                    marketShock(board, 0.004, 0.010, -1.0, eraRng);
+                    notice(userId, newDay, "股灾2.0",
+                            "千股跌停重演，前一轮的伤口还没结痂就又裂开一次。");
+                }
+                case BABY_BOTTOM -> {
+                    // 依据：附录 A.1 明写"婴儿底反弹次日跳空 +4%~+6%"。
+                    gapAllStocks(userId, board, 0.040, 0.060, 1.0, eraRng);
+                    notice(userId, newDay, "婴儿底反弹",
+                            "双降落地，指数跳空高开——有人把这儿叫婴儿底，也有人说只是下跌中继。");
+                }
+                case CIRCUIT_SUSPENDED -> {
+                    // 依据：暂停熔断只是止血，量级取全剧最小的正冲击档（+0.5%~+1.5%）。
+                    marketShock(board, 0.005, 0.015, 1.0, eraRng);
+                    notice(userId, newDay, "熔断机制暂停",
+                            "交易所宣布暂停熔断机制，今天不再提前收工——但盘面还得自己走。");
+                }
+                case MSCI_INCLUSION -> {
+                    // 依据：外资按指数配置蓝筹，利好集中在白马板块，不带小票。
+                    sectorShock(board, BLUE_CHIP_SECTORS, 0.015, 0.030, 1.0, eraRng);
+                    notice(userId, newDay, "MSCI 纳入",
+                            "国际指数把 A 股纳入，蓝筹白马被外资按权重买了一遍。");
+                }
+                case SMALL_CAP_FLASH -> {
+                    // 依据：漂亮50 行情里小票的杀跌是"闪崩"级别（跳空 -5%~-8%），不封板。
+                    gapStocks(userId, board, HIGH_BETA_IDS, 0.050, 0.080, -1.0, eraRng);
+                    notice(userId, newDay, "小票闪崩",
+                            "资金从题材小票里夺路而逃，高弹性那批开盘就往下砸。");
+                }
+                case TARIFF_LANDED -> {
+                    // 依据：首轮关税生效当日的跳空量级与收官崩同档（-1.5%~-3%），另追一条盘中余震。
+                    gapAllStocks(userId, board, 0.015, 0.030, -1.0, eraRng);
+                    marketShock(board, 0.005, 0.012, -1.0, eraRng);
+                    notice(userId, newDay, "关税落地",
+                            "加征关税正式生效，全市场一起往下走——清单上的行业一个都跑不掉。");
+                }
+                case RETALIATION_LIST -> {
+                    // 依据：附录 A.1 农业只在"反制清单"当天脉冲（+3%~+6%），别的时候不给正系数。
+                    sectorShock(board, Set.of("农业"), 0.030, 0.060, 1.0, eraRng);
+                    notice(userId, newDay, "反制清单",
+                            "对等反制清单出炉，农业种业当天逆势脉冲——全场只有这一块是红的。");
+                }
+                case NING_KING_LIMIT_UP -> {
+                    long target = params.path("targetStockId").asLong(3L);
+                    forceSealStock(userId, board, target, SealState.UP);
+                    sectorShock(board, Set.of("新能源"), 0.015, 0.030, 1.0, eraRng);
+                    notice(userId, newDay, "宁王涨停",
+                            StockDefs.byId(target).name() + " 开盘封死涨停，赛道信仰又回来了。", target);
+                }
+                case CORE_ASSET_CRASH -> {
+                    // 依据：2021 核心资产杀估值，家电/白酒/医药是重灾区（中证网口径：家电全年 -19.54%）。
+                    sectorShock(board, CORE_ASSET_SECTORS, 0.030, 0.060, -1.0, eraRng);
+                    notice(userId, newDay, "核心资产崩盘",
+                            "抱团的核心资产集体杀估值，喝酒吃药的那批票今天最惨。");
+                }
+                case LITHIUM_BOOM -> {
+                    // 依据：盐湖提锂是 2021 的题材主线，利好落在新能源与周期（钢铁）。
+                    sectorShock(board, Set.of("新能源", "钢铁"), 0.020, 0.040, 1.0, eraRng);
+                    notice(userId, newDay, "盐湖提锂",
+                            "盐湖提锂技术突破，锂矿与新能源整车一起被资金抢筹。");
+                }
+                case HUGE_VOLUME -> {
+                    // 依据：天量成交是情绪高点的标志，量级与两融里程碑同档（2026-12-04 收一档）。
+                    marketShock(board, 0.007, 0.014, 1.0, eraRng);
+                    notice(userId, newDay, "天量成交",
+                            "成交额创出天量，多空双方在高位换手——谁在买，谁在卖？");
+                }
+                case STORAGE_SUPER_CYCLE -> {
+                    // 依据：存储涨价是 2026H1 的业绩主线，利好集中在半导体。
+                    sectorShock(board, Set.of("半导体"), 0.030, 0.060, 1.0, eraRng);
+                    notice(userId, newDay, "存储超级周期",
+                            "存储芯片报价连涨，半导体板块的业绩预期又被往上抬了一档。");
+                }
+                case HUNDRED_YUAN_BOOM -> {
+                    // 依据：百元股大爆发是抱团行情的尾部特征，只抬高价那一档。
+                    List<Long> highPrice = new ArrayList<>();
+                    for (Quote quote : board.getQuotes().values()) {
+                        if (!StockDefs.isEtf(quote.getStockId()) && !quote.isHalted()
+                                && quote.getPrevClose() >= HUNDRED_YUAN_FLOOR) {
+                            highPrice.add(quote.getStockId());
+                        }
+                    }
+                    stockShocks(board, highPrice, 0.020, 0.040, 1.0, eraRng);
+                    notice(userId, newDay, "百元股大爆发",
+                            "高价股集体上冲，百元股俱乐部一天多了好几张新面孔。");
+                }
+                case COMPUTE_OVERSUPPLY -> {
+                    sealSectors(userId, board, Set.of("算力"), SealState.DOWN);
+                    notice(userId, newDay, "算力过剩",
+                            "算力租赁报价松动，算力板块开盘即封跌停——这是这一轮崩盘的导火索。");
+                }
+                case VIOLENT_REBOUND -> {
+                    // 依据：附录 A.1"暴力反弹"，跳空 +3%~+6%（比婴儿底反弹小一档）。
+                    gapAllStocks(userId, board, 0.030, 0.060, 1.0, eraRng);
+                    notice(userId, newDay, "暴力反弹",
+                            "超跌之后资金抢反弹，指数跳空高开——空头说这是逃命波。");
+                }
+                case MONTH_END_REBOUND -> {
+                    // 依据：月末反弹是资金回补，量级与两融里程碑同档（2026-12-04 收一档）。
+                    marketShock(board, 0.007, 0.016, 1.0, eraRng);
+                    notice(userId, newDay, "月末反弹",
+                            "月末资金回补，指数收出一根像样的阳线。");
+                }
+                case OCTOBER_CRASH -> {
+                    // 依据：十月再崩是"股灾 2.0"级别（跳空 -2%~-4%），但只钉科技、不扩面。
+                    gapAllStocks(userId, board, 0.020, 0.040, -1.0, eraRng);
+                    sealSectors(userId, board, TECH_SECTORS, SealState.DOWN);
+                    notice(userId, newDay, "十月再崩",
+                            "十月单边再崩一轮，科技股开盘即封跌停——政策底还没来。");
+                }
+                case ETF_SUPPORT -> {
+                    // 依据：ETF 托市是"国家队买宽基"，量级与两融里程碑同档（2026-12-04 收一档）。
+                    marketShock(board, 0.007, 0.014, 1.0, eraRng);
+                    notice(userId, newDay, "ETF 托市",
+                            "宽基 ETF 出现天量净流入，指数被硬生生托住。");
+                }
+                case POLICY_BOTTOM -> applyPolicyBottomOpen(userId, board, newDay, eraRng);
             }
         }
+    }
+
+    /**
+     * 全市场跳空：非 ETF、非停牌、**未封板**的股票按 sign×uniform(lo,hi) 落地开盘价并回写 stock_state。
+     * 已封板的票必须跳过：同日若先有钉板剧本（千股跌停/一字断魂刀/券商涨停），再覆盖它的价格
+     * 会留下"封板状态还在、价格却不在板上"的脏状态。
+     */
+    private void gapAllStocks(long userId, QuoteBoard board, double lo, double hi, double sign, Random rng) {
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || StockDefs.isEtf(quote.getStockId())
+                    || quote.getSealed() != SealState.NONE) {
+                continue;
+            }
+            applyGapAndPersist(userId, quote, sign * (lo + (hi - lo) * rng.nextDouble()), rng);
+        }
+    }
+
+    /** 指定股票池跳空（停牌股与已封板股跳过）。 */
+    private void gapStocks(long userId, QuoteBoard board, Set<Long> stockIds,
+                           double lo, double hi, double sign, Random rng) {
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || !stockIds.contains(quote.getStockId())
+                    || quote.getSealed() != SealState.NONE) {
+                continue;
+            }
+            applyGapAndPersist(userId, quote, sign * (lo + (hi - lo) * rng.nextDouble()), rng);
+        }
+    }
+
+    private void applyGapAndPersist(long userId, Quote quote, double gap, Random rng) {
+        sealMachine.applyOpenGap(quote, gap, rng);
+        userStockStateMapper.update(null, new UpdateWrapper<UserStockState>()
+                .eq("user_id", userId)
+                .eq("stock_id", quote.getStockId())
+                .set("open_price", BigDecimal.valueOf(quote.getOpen()))
+                .set("high_price", BigDecimal.valueOf(quote.getHigh()))
+                .set("low_price", BigDecimal.valueOf(quote.getLow()))
+                .set("current_price", BigDecimal.valueOf(quote.getCurrent())));
+    }
+
+    /** 全市场一次性冲击（ONCE）：幅度 sign×uniform(lo,hi)。 */
+    private void marketShock(QuoteBoard board, double lo, double hi, double sign, Random rng) {
+        board.getShocks().enqueue(new PriceShock(0L, true,
+                sign * (lo + (hi - lo) * rng.nextDouble()), 1, PriceShock.Decay.ONCE));
+    }
+
+    /** 板块一次性冲击：按板块成员展开成逐股 shock（SECTOR 级不入队，见 PriceShock）。 */
+    private void sectorShock(QuoteBoard board, Set<String> sectors, double lo, double hi,
+                             double sign, Random rng) {
+        List<Long> members = new ArrayList<>();
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || StockDefs.isEtf(quote.getStockId())) {
+                continue;
+            }
+            if (sectors.contains(SECTOR_BY_STOCK_ID.get(quote.getStockId()))) {
+                members.add(quote.getStockId());
+            }
+        }
+        stockShocks(board, members, lo, hi, sign, rng);
+    }
+
+    /** 逐股一次性冲击（每只一个幅度）。 */
+    private void stockShocks(QuoteBoard board, List<Long> stockIds, double lo, double hi,
+                             double sign, Random rng) {
+        for (Long stockId : stockIds) {
+            board.getShocks().enqueue(new PriceShock(stockId, false,
+                    sign * (lo + (hi - lo) * rng.nextDouble()), 1, PriceShock.Decay.ONCE));
+        }
+    }
+
+    /** 板块整体钉板（停牌股与已封板股跳过——不把别的剧本钉好的板翻面）。 */
+    private void sealSectors(long userId, QuoteBoard board, Set<String> sectors, SealState direction) {
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || StockDefs.isEtf(quote.getStockId())
+                    || quote.getSealed() != SealState.NONE) {
+                continue;
+            }
+            if (sectors.contains(SECTOR_BY_STOCK_ID.get(quote.getStockId()))) {
+                forceSealStock(userId, board, quote.getStockId(), direction);
+            }
+        }
+    }
+
+    /**
+     * 千股停牌（附录 A.1 纪元 3）：按 haltRatio 洗牌挑一批股票停牌 haltDays 天。
+     * 依据：2015.7 真实口径是上千家公司停牌（沪深两市约四成），停 1~2 个交易日；
+     * 复牌那天的补跌由既有"复牌补跌"（-5%~-10%）接管。
+     */
+    private void haltMass(long userId, QuoteBoard board, JsonNode params, int newDay, Random rng) {
+        double haltRatio = params.path("haltRatio").asDouble(0.35);
+        int haltDays = params.path("haltDays").asInt(1);
+        List<Long> candidates = new ArrayList<>();
+        for (Quote quote : board.getQuotes().values()) {
+            if (!quote.isHalted() && !StockDefs.isEtf(quote.getStockId())) {
+                candidates.add(quote.getStockId());
+            }
+        }
+        Collections.shuffle(candidates, rng);
+        int target = (int) Math.round(candidates.size() * haltRatio);
+        List<Long> halted = new ArrayList<>();
+        for (int i = 0; i < target && i < candidates.size(); i++) {
+            haltService.haltForDays(userId, board, candidates.get(i), newDay, haltDays);
+            halted.add(candidates.get(i));
+        }
+        notifyPublisher.alert(userId, newDay, "千股停牌：" + halted.size() + " 只股票停牌",
+                "上市公司集体以" + haltDays + "天停牌躲跌停——复牌那天要还的，一分都不会少。", null);
+    }
+
+    /**
+     * 政策底兑现（附录 A.0/A.1 收官日）：全体跳空高开 +1.5%~+3.5%、科技优先——
+     * 科技板块取区间上半（+2.2%~+3.5%），其余取下半（+1.5%~+2.2%），不封板。
+     */
+    private void applyPolicyBottomOpen(long userId, QuoteBoard board, int newDay, Random rng) {
+        for (Quote quote : board.getQuotes().values()) {
+            if (quote.isHalted() || StockDefs.isEtf(quote.getStockId())
+                    || quote.getSealed() != SealState.NONE) {
+                continue;
+            }
+            boolean tech = TECH_SECTORS.contains(SECTOR_BY_STOCK_ID.get(quote.getStockId()));
+            double gap = tech
+                    ? 0.022 + 0.013 * rng.nextDouble()
+                    : 0.015 + 0.007 * rng.nextDouble();
+            applyGapAndPersist(userId, quote, gap, rng);
+        }
+        notifyPublisher.system(userId, newDay, "政策底兑现",
+                "政策底终于落地：全市场跳空高开、科技优先——三年一局，就以这一根阳线收官。", null);
+    }
+
+    /** 剧本日通知（SYSTEM/NOTIFY）。 */
+    private void notice(long userId, int day, String title, String content) {
+        notifyPublisher.system(userId, day, title, content, null);
+    }
+
+    /** 剧本日通知（带个股）。 */
+    private void notice(long userId, int day, String title, String content, long stockId) {
+        notifyPublisher.system(userId, day, title, content, stockId);
     }
 
     /** 熔断日开盘补强（spec §4.4 上午开盘指数即重挫）：除 circuitBreakerDay 标记外，

@@ -44,7 +44,9 @@ import java.util.Set;
  *   <li>IPO：12 个候选名 Collections.shuffle 洗牌一次 → 逐年（年1/年2/年3）
  *       k = 2+nextInt(2) → k 次 pickDay 于年内（末段留出 IPO_LIFECYCLE_TAIL 天给 D+2/D+4）→ 按挑选顺序依次取名（不重复）并掷
  *       issuePrice = round2(5+25*nextDouble)；</li>
- *   <li>十月收官崩（无随机）：收官日固定一行，params 给开盘跳空区间。</li>
+ *   <li>政策底兑现（无随机）：收官日固定一行，取代 2026-12 之前的十月收官崩；</li>
+ *   <li>2026-12 纪元重设计新增的各纪元专属剧本日（附录 A.1）：按纪元 1→11 依次掷，
+ *       见 {@link #rollEraSetPieces}。</li>
  * </ol>
  * <p>每类剧本日的请求数都在掷骰后按窗口容量夹逼（千股跌停还要额外扣掉救市日及其次日），
  * pickDay 命中已用日期时的重掷循环同样由该 Random 驱动、天然确定，池子见底直接抛
@@ -88,6 +90,13 @@ public class ScriptDayScheduler {
             .filter(s -> TECH_SECTORS.contains(s.sector()))
             .map(StockDefs.StockDef::id)
             .toList();
+
+    /** "宁王"（宁王涨停剧本日的目标）：新能源板块里声明顺序第一只（宁得时代），按档案派生。 */
+    private static final long NING_KING_STOCK_ID = StockDefs.ALL.stream()
+            .filter(s -> "新能源".equals(s.sector()))
+            .map(StockDefs.StockDef::id)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("no new-energy stock in StockDefs"));
 
     /** 单个剧本日：gameDay + 类型 + 参数。params 为不可变 Map，paramsJson 直接序列化该 Map。 */
     public record ScriptDayInstance(int gameDay, ScriptType type, Map<String, Object> params) {
@@ -228,14 +237,176 @@ public class ScriptDayScheduler {
             }
         }
 
-        // 8. 十月收官崩：最后一天全市场温和低开（spec §4.4）。放在所有掷骰之后、且不消费随机数，
-        //    老种子的既有排期与随机流一字不变。现实里的十月是"跌着收尾"，但没有七月那么惨。
-        out.add(new ScriptDayInstance(gameMode.totalDays(), ScriptType.AUTUMN_CRASH,
-                params("gapMin", 0.015, "gapMax", 0.035)));
+        // 8. 收官日：政策底兑现（附录 A.0/A.1）。最后一天固定一行、不消费随机数，取代原来的
+        //    AUTUMN_CRASH（温和低开）——现实里 2024.9 的政策底是跳空高开，不是接着跌。
+        out.add(new ScriptDayInstance(gameMode.totalDays(), ScriptType.POLICY_BOTTOM, Map.of()));
+
+        // 9. 2026-12 纪元重设计新增的各纪元专属剧本日（附录 A.1）。整块放在旧掷骰之后：
+        //    老种子的既有排期与随机流一字不变，新增名场面只往新世界加行。
+        rollEraSetPieces(r, gameMode, eras, out);
 
         out.sort(Comparator.comparingInt(ScriptDayInstance::gameDay)
                 .thenComparingInt(d -> d.type().ordinal()));
         return Collections.unmodifiableList(out);
+    }
+
+    /**
+     * 各纪元专属剧本日（附录 A.1）。每类各自维护 used 集合（同一天同类型只排一行，DB 唯一键），
+     * 装不下就少排或不排——快速模式纪元只有 2~4 天，硬塞会让 pickDay 无界重掷。
+     *
+     * <p>随机消费顺序固定（同 seed 同结果）：按下面注释里的纪元顺序依次掷，
+     * 每个剧本日的参数在排进列表时一次掷完。
+     */
+    private static void rollEraSetPieces(Random r, GameMode mode, List<EraScheduler.EraInstance> eras,
+                                         List<ScriptDayInstance> out) {
+        EraScheduler.EraInstance era1 = eras.get(0);
+        EraScheduler.EraInstance era2 = eras.get(1);
+        EraScheduler.EraInstance era3 = eras.get(2);
+        EraScheduler.EraInstance era4 = eras.get(3);
+        EraScheduler.EraInstance era5 = eras.get(4);
+        EraScheduler.EraInstance era6 = eras.get(5);
+        EraScheduler.EraInstance era7 = eras.get(6);
+        EraScheduler.EraInstance era8 = eras.get(7);
+        EraScheduler.EraInstance era9 = eras.get(8);
+        EraScheduler.EraInstance era10 = eras.get(9);
+        EraScheduler.EraInstance era11 = eras.get(10);
+        int finalDay = mode.totalDays();
+
+        // 纪元 1 券商起舞：券商集体涨停（中后段 1 天）——2014.11 券商板块连续涨停是这轮牛市的招牌。
+        int len1 = era1.endDay() - era1.startDay() + 1;
+        addPicked(r, out, era1.startDay() + (len1 + 1) / 2, era1.endDay(),
+                new HashSet<>(), ScriptType.BROKER_LIMIT_UP, Map.of());
+
+        // 纪元 2 杠杆疯牛：两融余额破 2 万亿（1 天）——2015.5 两融余额首破 2 万亿，情绪加速。
+        addPicked(r, out, era2.startDay(), era2.endDay(),
+                new HashSet<>(), ScriptType.MARGIN_MILESTONE, Map.of());
+
+        // 纪元 3 股灾降临：千股停牌（30%~45% 停牌 1~2 天）。真实口径里它和千股跌停是同一场戏
+        // （2015.7.8 那天既跌停又停牌），所以只避开救市日与救市次日的千股涨停——
+        // 在那两天冻住四成股票会把"国家队入场"和"次日涨停"整段压掉。
+        Set<Integer> era3Busy = new HashSet<>();
+        for (ScriptDayInstance day : out) {
+            if (day.type() == ScriptType.RESCUE || day.type() == ScriptType.LIMIT_UP_ALL) {
+                era3Busy.add(day.gameDay());
+            }
+        }
+        int haltDay = pickDayOrSkip(r, era3.startDay(), era3.endDay(), era3Busy);
+        if (haltDay > 0) {
+            // 2015.7 真实口径：7 月 8 日前后有上千家公司停牌（沪深两市约四成），停 1~2 个交易日。
+            out.add(new ScriptDayInstance(haltDay, ScriptType.MASS_HALT,
+                    params("haltRatio", 0.30 + 0.15 * r.nextDouble(), "haltDays", 1 + r.nextInt(2))));
+        }
+
+        // 纪元 4 二次探底：股灾 2.0（开头 1~2 天）→ 次日婴儿底反弹 → 末段券商集体涨停。
+        // 2015.8.18 起是股灾 2.0（千股跌停重演），8.25 央行双降后是"婴儿底"反弹。
+        int len4 = era4.endDay() - era4.startDay() + 1;
+        int crash2Days = Math.min(2, Math.max(1, len4 - 2));
+        int lastCrash2 = era4.startDay();
+        for (int i = 0; i < crash2Days; i++) {
+            lastCrash2 = era4.startDay() + i;
+            out.add(new ScriptDayInstance(lastCrash2, ScriptType.CRASH_2, Map.of()));
+        }
+        if (lastCrash2 + 1 <= era4.endDay()) {
+            out.add(new ScriptDayInstance(lastCrash2 + 1, ScriptType.BABY_BOTTOM, Map.of()));
+        }
+        addPicked(r, out, Math.max(lastCrash2 + 2, era4.endDay() - 1), era4.endDay(),
+                new HashSet<>(), ScriptType.BROKER_LIMIT_UP, Map.of());
+
+        // 纪元 5 熔断开局：熔断机制暂停（第 3 个交易日）——2016.1.7 晚间宣布暂停，次日不再熔断。
+        if (era5.startDay() + 2 <= era5.endDay()) {
+            out.add(new ScriptDayInstance(era5.startDay() + 2, ScriptType.CIRCUIT_SUSPENDED, Map.of()));
+        }
+
+        // 纪元 6 漂亮50：MSCI 纳入（2017.6 宣布、2018.6 生效，蓝筹被外资买起来）+ 小票闪崩（1 天）。
+        Set<Integer> era6Used = new HashSet<>();
+        addPicked(r, out, era6.startDay(), era6.endDay(), era6Used, ScriptType.MSCI_INCLUSION, Map.of());
+        addPicked(r, out, era6.startDay(), era6.endDay(), era6Used, ScriptType.SMALL_CAP_FLASH, Map.of());
+
+        // 纪元 7 贸易战熊市：关税落地（2018.7.6 首轮 340 亿生效）+ 反制清单（农业单日脉冲）。
+        Set<Integer> era7Used = new HashSet<>();
+        addPicked(r, out, era7.startDay(), era7.endDay(), era7Used, ScriptType.TARIFF_LANDED, Map.of());
+        addPicked(r, out, era7.startDay(), era7.endDay(), era7Used, ScriptType.RETALIATION_LIST, Map.of());
+
+        // 纪元 8 宁组合：赛道轮动——三段各给一个名场面（宁王涨停 / 核心资产崩盘 / 盐湖提锂）。
+        addPickedInSegment(r, out, era8, 0, ScriptType.NING_KING_LIMIT_UP,
+                params("targetStockId", NING_KING_STOCK_ID));
+        addPickedInSegment(r, out, era8, 1, ScriptType.CORE_ASSET_CRASH, Map.of());
+        addPickedInSegment(r, out, era8, 2, ScriptType.LITHIUM_BOOM, Map.of());
+
+        // 纪元 9 AI抱团：天量成交 / 存储超级周期 / 百元股大爆发（各 1 天，不撞日）。
+        Set<Integer> era9Used = new HashSet<>();
+        addPicked(r, out, era9.startDay(), era9.endDay(), era9Used, ScriptType.HUGE_VOLUME, Map.of());
+        addPicked(r, out, era9.startDay(), era9.endDay(), era9Used, ScriptType.STORAGE_SUPER_CYCLE, Map.of());
+        addPicked(r, out, era9.startDay(), era9.endDay(), era9Used, ScriptType.HUNDRED_YUAN_BOOM, Map.of());
+
+        // 纪元 10 盛夏崩盘：算力过剩是导火索（钉在纪元首日，早于崩盘日）→ 崩盘日（上面已排）
+        // → 暴力反弹 ×2（必须晚于最后一个崩盘日）→ 月末反弹（纪元最后一天）。
+        out.add(new ScriptDayInstance(era10.startDay(), ScriptType.COMPUTE_OVERSUPPLY, Map.of()));
+        int lastCrash = era10.startDay();
+        for (ScriptDayInstance day : out) {
+            if (day.type() == ScriptType.CRASH_WEEK && day.gameDay() > lastCrash) {
+                lastCrash = day.gameDay();
+            }
+        }
+        Set<Integer> reboundUsed = new HashSet<>();
+        reboundUsed.add(era10.endDay());
+        int reboundCount = Math.min(2, availableDays(lastCrash + 1, era10.endDay() - 1, reboundUsed));
+        for (int i = 0; i < reboundCount; i++) {
+            out.add(new ScriptDayInstance(pickDay(r, lastCrash + 1, era10.endDay() - 1, reboundUsed),
+                    ScriptType.VIOLENT_REBOUND, Map.of()));
+        }
+        out.add(new ScriptDayInstance(era10.endDay(), ScriptType.MONTH_END_REBOUND, Map.of()));
+
+        // 纪元 11 二次探底·政策底：十月再崩 ×2（优先落在"10 月"那一段，装不下就退到整段）
+        // + ETF 托市（"9 月"那一段）。收官日留给政策底兑现，不参与。
+        Set<Integer> era11Used = new HashSet<>();
+        era11Used.add(finalDay);
+        int[] october = era11.segmentDayRange(1);
+        int octLo = october == null ? era11.startDay() : october[0];
+        int octHi = october == null ? finalDay - 1 : Math.min(october[1], finalDay - 1);
+        if (octHi < octLo || availableDays(octLo, octHi, era11Used) < 2) {
+            octLo = era11.startDay();
+            octHi = finalDay - 1;
+        }
+        int octoberCrashes = Math.min(2, availableDays(octLo, octHi, era11Used));
+        for (int i = 0; i < octoberCrashes; i++) {
+            out.add(new ScriptDayInstance(pickDay(r, octLo, octHi, era11Used),
+                    ScriptType.OCTOBER_CRASH, Map.of()));
+        }
+        int[] september = era11.segmentDayRange(0);
+        int etfLo = september == null ? era11.startDay() : september[0];
+        int etfHi = september == null ? finalDay - 1 : Math.min(september[1], finalDay - 1);
+        int etfDay = pickDayOrSkip(r, etfLo, etfHi, era11Used);
+        if (etfDay > 0) {
+            out.add(new ScriptDayInstance(etfDay, ScriptType.ETF_SUPPORT, Map.of()));
+        }
+    }
+
+    /** 在 [lo, hi] 内掷一天并追加一行；区间为空或已被占满则跳过（装不下就不排，绝不抛）。 */
+    private static void addPicked(Random r, List<ScriptDayInstance> out, int lo, int hi,
+                                  Set<Integer> used, ScriptType type, Map<String, Object> params) {
+        int day = pickDayOrSkip(r, lo, hi, used);
+        if (day > 0) {
+            out.add(new ScriptDayInstance(day, type, params));
+        }
+    }
+
+    /** 在纪元第 index 段内掷一天；该段本局一天都没占上（短纪元）时退到整个纪元。 */
+    private static void addPickedInSegment(Random r, List<ScriptDayInstance> out,
+                                           EraScheduler.EraInstance era, int index,
+                                           ScriptType type, Map<String, Object> params) {
+        int[] range = era.segmentDayRange(index);
+        int lo = range == null ? era.startDay() : range[0];
+        int hi = range == null ? era.endDay() : range[1];
+        addPicked(r, out, lo, hi, new HashSet<>(), type, params);
+    }
+
+    /** 在 [lo, hi] 内掷一天；区间为空或已占满时返回 -1（跳过这一行）。 */
+    private static int pickDayOrSkip(Random r, int lo, int hi, Set<Integer> used) {
+        if (hi < lo || availableDays(lo, hi, used) <= 0) {
+            return -1;
+        }
+        return pickDay(r, lo, hi, used);
     }
 
     /**
