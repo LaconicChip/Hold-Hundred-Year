@@ -58,7 +58,7 @@
     <div class="detail-grid">
       <div class="detail-main">
         <!-- 分时 / 日K / 股吧：股吧放在显眼的标签位，别再被买卖面板挤到首屏之外 -->
-        <div class="chart-tabs">
+        <div ref="chartArea" class="chart-tabs">
           <div class="seg">
             <button :class="{ on: tab === 'intraday' }" @click="tab = 'intraday'">分时</button>
             <button :class="{ on: tab === 'kline' }" @click="switchToKline">日K</button>
@@ -141,6 +141,16 @@
       </div>
 
       <aside class="detail-side" :class="{ open: tradeOpen }">
+        <!-- 抽屉顶部价格条：窄屏下抽屉占掉下半屏，玩家靠这条看实时价挂单 -->
+        <div class="drawer-price">
+          <span class="dp-name">{{ stock.name }}</span>
+          <b class="dp-cur num" :class="priceCls(quote.changePct)">
+            <UiNumber v-if="quote.current" :value="quote.current" :digits="digits" />
+            <template v-else>—</template>
+          </b>
+          <span class="dp-pct num" :class="priceCls(quote.changePct)">{{ fmtPct(quote.changePct) }}</span>
+          <button class="dp-close" @click="tradeOpen = false">收起</button>
+        </div>
         <StockTradePanel
           :stock-id="stock.id"
           :price="quote.current"
@@ -162,7 +172,7 @@
     <!-- 窄屏交易入口（2026-12-05）：原先侧栏在窄屏下落到页面最底下，
          看行情时根本点不到交易。改成悬浮按钮 + 自下而上的抽屉，抽屉只占 72vh，
          顶上的 K 线/分时仍然看得见，边看价边挂单。 -->
-    <button class="trade-fab" @click="tradeOpen = true">
+    <button class="trade-fab" @click="openTrade">
       <SvgIcon name="banknote" class="fab-ic" />交易
     </button>
     <div v-if="tradeOpen" class="trade-mask" @click="tradeOpen = false" />
@@ -236,6 +246,16 @@ const infoLow = computed(() => row.value.low)
 // 涨跌停价由后端按本局模式算好下发（标准 ±10% / 快速 ±20%，ST 取一半）。
 // 前端不再自己乘系数：写死 1.10 曾让快速模式的虚线停在 10% 的位置。
 const tradeOpen = ref(false)
+const chartArea = ref(null)
+
+/** 打开交易抽屉：顺手把图表滚到视口顶部——抽屉占下半屏，
+ *  图必须在上面那半屏里，否则玩家又变成"看不到实时价格"。 */
+function openTrade() {
+  tradeOpen.value = true
+  requestAnimationFrame(() => {
+    chartArea.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
 const limitUpPrice = computed(() => row.value.limitUp || 0)
 const limitDownPrice = computed(() => row.value.limitDown || 0)
 // 隔夜委托（收盘后挂单）用的预测明日涨跌停：今收 × ±幅度，今日的板到明天就失效了
@@ -446,6 +466,34 @@ watch(stockId, async () => {
   cursor: pointer;
 }
 .fab-ic { width: 1.1em; height: 1.1em; }
+/* 抽屉顶部价格条 */
+.drawer-price {
+  display: none;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  border-bottom: var(--border-thin);
+}
+.dp-name {
+  font-family: var(--font-fun);
+  font-size: var(--fs-base);
+  font-weight: 800;
+}
+.dp-cur { font-size: var(--fs-xl); }
+.dp-pct { font-size: var(--fs-sm); font-weight: 700; }
+.dp-close {
+  margin-left: auto;
+  border: var(--border-thin);
+  background: var(--card);
+  color: var(--ink-2);
+  border-radius: var(--radius-pill);
+  padding: 2px 12px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  cursor: pointer;
+  font-family: var(--font-body);
+}
 .trade-mask {
   position: fixed;
   inset: 0;
@@ -461,7 +509,7 @@ watch(stockId, async () => {
     bottom: 0;
     top: auto;
     z-index: 900;
-    max-height: 72vh;
+    max-height: 46vh;
     overflow-y: auto;
     background: var(--paper);
     border-top: var(--border);
@@ -472,6 +520,7 @@ watch(stockId, async () => {
   }
   .detail-side.open { transform: translateY(0); }
   .trade-fab { display: inline-flex; }
+  .drawer-price { display: flex; }
 }
 @media (prefers-reduced-motion: reduce) {
   .detail-side { transition: none; }
