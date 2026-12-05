@@ -24,15 +24,25 @@ import java.util.Map;
 @Getter
 public enum EraCode {
 
-    BROKER_DANCE("券商起舞"),
+    // 显示名（2026-12-05）：「券商起舞」「漂亮50」「宁组合」「AI抱团」这四个是明牌——
+    // 等于直接告诉玩家买券商/白马/新能源/科技就能赚。改成同样反映历史与牛熊、
+    // 但不点名板块的四字市场状态词：牛市启动（2014 券商牛）、
+    // 价值重估（2017 MSCI 纳入 + 价值投资）、成长接力（2019 成长股接棒）、
+    // 抱团极致（2020 机构抱团到极致）。
+    // 其余七个本来就不点名板块（杠杆疯牛/股灾降临/二次探底/熔断开局/贸易战熊市/
+    // 盛夏崩盘/二次探底·政策底），原样保留。
+    // 试过更玄乎的意象名（春汛/大潮/退潮/滩涂/断流/独行/逆风/新芽/星火/燎原/余烬），
+    // 用户反馈"太极乎了，读不出是什么行情"，已放弃。
+    // 枚举常量名不变：user_era.era_code 落的是枚举名，老存档靠 EraCode.of 的旧名映射兜底。
+    BROKER_DANCE("牛市启动"),
     LEVERAGE_BULL("杠杆疯牛"),
     CRASH("股灾降临"),
     SECOND_DIP("二次探底"),
     CIRCUIT_BREAKER("熔断开局"),
-    PRETTY_FIFTY("漂亮50"),
+    PRETTY_FIFTY("价值重估"),
     TRADE_WAR("贸易战熊市"),
-    NING_GROUP("宁组合"),
-    AI_CLUSTER("AI抱团"),
+    NING_GROUP("成长接力"),
+    AI_CLUSTER("抱团极致"),
     SUMMER_CRASH("盛夏崩盘"),
     SECOND_DIP_POLICY_BOTTOM("二次探底·政策底");
 
