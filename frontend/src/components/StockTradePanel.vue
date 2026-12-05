@@ -34,7 +34,7 @@
       <div class="mode-tabs">
         <button class="mode-tab" :class="{ on: mode === 'market' }" @click="mode = 'market'">市价</button>
         <button class="mode-tab" :class="{ on: mode === 'limit' }" @click="mode = 'limit'">限价</button>
-        <span class="mode-hint">{{ mode === 'market' ? '按现价立刻成交' : (isOpen ? '触价才成交 · 收盘自动作废' : '隔夜委托 · 留到次日') }}</span>
+        <span class="mode-hint">{{ mode === 'market' ? '按现价立刻成交' : (isOpen ? '触价才成交 · 收盘自动作废' : '隔夜委托 · 按明日涨跌停校验') }}</span>
       </div>
 
       <!-- 限价输入 -->
@@ -51,9 +51,13 @@
           placeholder="限价"
         />
         <span class="field-tip">
-          <button class="tip-btn" :disabled="!limitUp" @click="limitPrice = limitUp">涨停</button>
-          <button class="tip-btn" @click="limitPrice = price">现价</button>
-          <button class="tip-btn" :disabled="!limitDown" @click="limitPrice = limitDown">跌停</button>
+          <button class="tip-btn" :disabled="!effLimitUp" @click="limitPrice = effLimitUp">
+            {{ isOpen ? '涨停' : '明日涨停' }}
+          </button>
+          <button class="tip-btn" @click="limitPrice = price">{{ isOpen ? '现价' : '今收' }}</button>
+          <button class="tip-btn" :disabled="!effLimitDown" @click="limitPrice = effLimitDown">
+            {{ isOpen ? '跌停' : '明日跌停' }}
+          </button>
         </span>
       </div>
 
@@ -158,7 +162,10 @@ const props = defineProps({
   holdingCost: { type: Number, default: 0 },
   holdingValue: { type: Number, default: 0 },
   limitUp: { type: Number, default: 0 },
-  limitDown: { type: Number, default: 0 }
+  limitDown: { type: Number, default: 0 },
+  // 隔夜委托用的预测明日涨跌停（今收 × ±幅度）：收盘后挂单时今日的板已经失效
+  nextLimitUp: { type: Number, default: 0 },
+  nextLimitDown: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['traded'])
@@ -204,6 +211,11 @@ watch(mode, (m) => {
     limitPrice.value = +props.price.toFixed(digits.value)
   }
 })
+
+// 生效涨跌停：盘中用今日的板；收盘后挂的是隔夜委托，今日的板到明天就失效了，
+// 必须换成「今收 × ±幅度」的预测明日涨跌停——否则玩家按今天的涨停价填单会被后端拒。
+const effLimitUp = computed(() => (props.isOpen ? props.limitUp : (props.nextLimitUp || props.limitUp)))
+const effLimitDown = computed(() => (props.isOpen ? props.limitDown : (props.nextLimitDown || props.limitDown)))
 
 // 计价基准：市价用现价，限价用委托价
 const basePrice = computed(() =>
@@ -251,8 +263,12 @@ const activeReason = computed(() => {
   if (closedReason.value) return closedReason.value
   if (mode.value === 'limit') {
     if (!(limitPrice.value > 0)) return '先填委托价'
-    if (props.limitUp > 0 && limitPrice.value > props.limitUp + 1e-9) return '委托价高于今日涨停价'
-    if (props.limitDown > 0 && limitPrice.value < props.limitDown - 1e-9) return '委托价低于今日跌停价'
+    if (effLimitUp.value > 0 && limitPrice.value > effLimitUp.value + 1e-9) {
+      return props.isOpen ? '委托价高于今日涨停价' : '委托价高于预测明日涨停价'
+    }
+    if (effLimitDown.value > 0 && limitPrice.value < effLimitDown.value - 1e-9) {
+      return props.isOpen ? '委托价低于今日跌停价' : '委托价低于预测明日跌停价'
+    }
   } else if (side.value === 'buy' && props.limitUp > 0 && props.price >= props.limitUp - 1e-9) {
     return '涨停封死，买单排不上'
   } else if (side.value === 'sell' && props.limitDown > 0 && props.price <= props.limitDown + 1e-9) {

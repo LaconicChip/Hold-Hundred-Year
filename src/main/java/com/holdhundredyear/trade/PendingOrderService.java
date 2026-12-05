@@ -118,7 +118,8 @@ public class PendingOrderService {
 
         QuoteBoard board = quoteBoardRegistry.getOrLoad(userId);
         Quote quote = requireTradable(board, dto.getStockId());
-        BigDecimal limitPrice = requirePriceInRange(dto.getLimitPrice(), quote, dto.getStockId());
+        boolean overnight = isOvernight(MarketState.valueOf(gs.getMarketState()));
+        BigDecimal limitPrice = requirePriceInRange(dto.getLimitPrice(), quote, dto.getStockId(), overnight);
 
         SysUser user = lockUser(userId);
         UserPendingOrder order = new UserPendingOrder();
@@ -508,7 +509,7 @@ public class PendingOrderService {
     }
 
     /** 限价必须为正，且落在今日涨跌停之间（ETF 无涨跌停，只查正数）。 */
-    private BigDecimal requirePriceInRange(BigDecimal limitPrice, Quote quote, long stockId) {
+    private BigDecimal requirePriceInRange(BigDecimal limitPrice, Quote quote, long stockId, boolean overnight) {
         if (limitPrice.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BizException(ErrorCode.ORDER_PRICE_INVALID);
         }
@@ -520,12 +521,23 @@ public class PendingOrderService {
         if (quote.isLimitless()) {
             return price;
         }
-        BigDecimal up = BigDecimal.valueOf(quote.limitUpPrice()).setScale(scale, RoundingMode.HALF_UP);
-        BigDecimal down = BigDecimal.valueOf(quote.limitDownPrice()).setScale(scale, RoundingMode.HALF_UP);
+        // 隔夜委托按**预测明日**涨跌停校验（今收 × ±幅度）：今天的板到明天就失效了，
+        // 明天的 prevClose 就是今天的收盘价。盘中挂单仍用今天的板。
+        double upRaw = overnight ? quote.nextLimitUpPrice() : quote.limitUpPrice();
+        double downRaw = overnight ? quote.nextLimitDownPrice() : quote.limitDownPrice();
+        BigDecimal up = BigDecimal.valueOf(upRaw).setScale(scale, RoundingMode.HALF_UP);
+        BigDecimal down = BigDecimal.valueOf(downRaw).setScale(scale, RoundingMode.HALF_UP);
         if (price.compareTo(up) > 0 || price.compareTo(down) < 0) {
             throw new BizException(ErrorCode.ORDER_PRICE_OUT_OF_RANGE);
         }
         return price;
+    }
+
+    /** 收盘后（含未开盘）挂的单是隔夜委托：要用预测明日涨跌停校验。 */
+    private static boolean isOvernight(MarketState state) {
+        return state != MarketState.MORNING_OPEN
+                && state != MarketState.AFTERNOON_OPEN
+                && state != MarketState.LUNCH_BREAK;
     }
 
     private SysUser lockUser(long userId) {

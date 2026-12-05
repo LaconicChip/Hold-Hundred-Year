@@ -347,6 +347,36 @@ class PendingOrderServiceTest {
     }
 
     @Test
+    void overnightOrderUsesPredictedNextDayLimits() {
+        long userId = seedInMarket();
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+
+        // 收盘后挂单：今日涨跌停已失效，改按「今收 × ±幅度」的预测明日涨跌停校验。
+        // 平盘日两者数值相同，所以这里只断言预测涨停价能挂上、超出会被拒（下一条）。
+        Quote quote = quoteBoardRegistry.getOrLoad(userId).quote(STOCK);
+        double nextUp = quote.nextLimitUpPrice();
+
+        PendingOrderDTO ok = pendingOrderService.place(userId,
+                buy(STOCK, String.valueOf(nextUp), LOT));
+        assertEquals("PENDING", order(userId, ok.getId()).getStatus(),
+                "预测明日涨停价内的隔夜单应能挂上");
+    }
+
+    @Test
+    void overnightOrderRejectedBeyondPredictedLimit() {
+        long userId = seedInMarket();
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+
+        Quote quote = quoteBoardRegistry.getOrLoad(userId).quote(STOCK);
+        BigDecimal tooHigh = BigDecimal.valueOf(quote.nextLimitUpPrice()).add(new BigDecimal("1.00"));
+        BizException ex = assertThrows(BizException.class,
+                () -> pendingOrderService.place(userId, buy(STOCK, tooHigh.toPlainString(), LOT)));
+        assertEquals(ErrorCode.ORDER_PRICE_OUT_OF_RANGE, ex.getErrorCode());
+    }
+
+    @Test
     void listReturnsPendingOrdersIncludingOvernight() {
         long userId = seedInMarket();
         PendingOrderDTO keep = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));

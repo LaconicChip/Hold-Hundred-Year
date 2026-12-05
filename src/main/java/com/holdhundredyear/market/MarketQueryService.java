@@ -364,6 +364,9 @@ public class MarketQueryService {
         // 无涨跌停（ETF）下发 0：前端据此隐藏涨跌停价、也不再按涨停/跌停拦单
         row.setLimitUp(quote.isLimitless() ? 0.0 : Quote.limitPrice(shownPrevClose, limitPct, true));
         row.setLimitDown(quote.isLimitless() ? 0.0 : Quote.limitPrice(shownPrevClose, limitPct, false));
+        // 隔夜委托（收盘后挂单）按预测明日涨跌停校验，界面上也要给同一套数
+        row.setNextLimitUp(quote.isLimitless() ? 0.0 : quote.nextLimitUpPrice());
+        row.setNextLimitDown(quote.isLimitless() ? 0.0 : quote.nextLimitDownPrice());
         row.setLimitUpStreak(quote.getLimitUpStreak());
                 row.setHalted(quote.isHalted());
                 row.setSt(quote.isSt());

@@ -39,6 +39,12 @@ public class StockQuoteDTO {
     /** 本局跌停价 */
     private double limitDown;
 
+    /** 隔夜委托用的预测明日涨停价（今收 × (1+幅度)）：收盘后挂单时今日涨跌停已失效 */
+    private double nextLimitUp;
+
+    /** 隔夜委托用的预测明日跌停价 */
+    private double nextLimitDown;
+
     private int limitUpStreak;
 
     private boolean halted;

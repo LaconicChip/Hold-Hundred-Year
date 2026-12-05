@@ -140,7 +140,7 @@
         <StockMsgList :stock-id="stock.id" />
       </div>
 
-      <aside class="detail-side">
+      <aside class="detail-side" :class="{ open: tradeOpen }">
         <StockTradePanel
           :stock-id="stock.id"
           :price="quote.current"
@@ -152,11 +152,20 @@
           :holding-value="position ? position.marketValue : 0"
           :limit-up="limitUpPrice"
           :limit-down="limitDownPrice"
+          :next-limit-up="nextLimitUpPrice"
+          :next-limit-down="nextLimitDownPrice"
           @traded="onTraded"
         />
       </aside>
     </div>
 
+    <!-- 窄屏交易入口（2026-12-05）：原先侧栏在窄屏下落到页面最底下，
+         看行情时根本点不到交易。改成悬浮按钮 + 自下而上的抽屉，抽屉只占 72vh，
+         顶上的 K 线/分时仍然看得见，边看价边挂单。 -->
+    <button class="trade-fab" @click="tradeOpen = true">
+      <SvgIcon name="banknote" class="fab-ic" />交易
+    </button>
+    <div v-if="tradeOpen" class="trade-mask" @click="tradeOpen = false" />
 
     <!-- 该股消息流卡片 -->
 
@@ -226,8 +235,12 @@ const infoLow = computed(() => row.value.low)
 
 // 涨跌停价由后端按本局模式算好下发（标准 ±10% / 快速 ±20%，ST 取一半）。
 // 前端不再自己乘系数：写死 1.10 曾让快速模式的虚线停在 10% 的位置。
+const tradeOpen = ref(false)
 const limitUpPrice = computed(() => row.value.limitUp || 0)
 const limitDownPrice = computed(() => row.value.limitDown || 0)
+// 隔夜委托（收盘后挂单）用的预测明日涨跌停：今收 × ±幅度，今日的板到明天就失效了
+const nextLimitUpPrice = computed(() => row.value.nextLimitUp || 0)
+const nextLimitDownPrice = computed(() => row.value.nextLimitDown || 0)
 // 涨跌额（现价 - 昨收，元）
 const chgAmount = computed(() => quote.value.current - dayPrevClose.value)
 
@@ -409,6 +422,59 @@ watch(stockId, async () => {
 @media (max-width: 1100px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-side { position: static; }
+}
+
+/* ---------- 窄屏交易抽屉 ---------- */
+.trade-fab {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 880;
+  align-items: center;
+  gap: 6px;
+  border: var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-family: var(--font-body);
+  font-size: var(--fs-md);
+  font-weight: 800;
+  padding: 10px 26px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.fab-ic { width: 1.1em; height: 1.1em; }
+.trade-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 890;
+  background: rgba(43, 38, 32, 0.35);
+}
+@media (max-width: 1100px) {
+  /* 侧栏变抽屉：只动 transform（合成器线程），不触发重排 */
+  .detail-side {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: 900;
+    max-height: 72vh;
+    overflow-y: auto;
+    background: var(--paper);
+    border-top: var(--border);
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: var(--sp-3);
+    transform: translateY(105%);
+    transition: transform var(--dur-4) var(--ease-out);
+  }
+  .detail-side.open { transform: translateY(0); }
+  .trade-fab { display: inline-flex; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .detail-side { transition: none; }
 }
 
 /* ---------- 页头 ---------- */

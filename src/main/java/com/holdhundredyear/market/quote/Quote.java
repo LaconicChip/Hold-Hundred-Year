@@ -77,6 +77,22 @@ public class Quote {
     }
 
     /**
+     * <b>隔夜委托用</b>的预测明日涨停价：今收 × (1 + pct)。
+     *
+     * <p>收盘后挂的单要到明天才撮合，而明天的 prevClose 就是今天的收盘价——今天的涨跌停
+     * 已经失效了。真实券商的夜市委托按下一交易日涨跌停校验，这里同理。
+     * 盘中挂单仍用 {@link #limitUpPrice()}（今天的板）。
+     */
+    public double nextLimitUpPrice() {
+        return limitPrice(current, effectiveLimitPct(), true);
+    }
+
+    /** <b>隔夜委托用</b>的预测明日跌停价：今收 × (1 − pct)。 */
+    public double nextLimitDownPrice() {
+        return limitPrice(current, effectiveLimitPct(), false);
+    }
+
+    /**
      * 涨跌停价的唯一算法：prevClose × (1 ± pct)，HALF_UP 保留 2 位。
      * 行情展示（下发给前端的涨停/跌停虚线）与封板机共用此方法，
      * 避免"引擎按本局模式、前端按写死 10%"两套口径（快速模式曾因此画错线）。
