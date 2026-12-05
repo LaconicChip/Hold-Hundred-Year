@@ -134,7 +134,7 @@ function goMessages() {
   top: 0;
   bottom: 0;
   width: 6px;
-  border-radius: 12px 0 0 12px;
+  border-radius: var(--radius) 0 0 var(--radius);
   background: var(--ink);
 }
 .tone-up.hold-card::before { background: var(--up); }
@@ -147,7 +147,7 @@ function goMessages() {
   font-weight: 900;
   color: var(--on-brand);
   background: var(--brand);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   padding: 1px 5px;
 }
 .hold-main { flex: 1; min-width: 0; }

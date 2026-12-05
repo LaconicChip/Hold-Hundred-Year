@@ -112,7 +112,7 @@ const guardCls = computed(() => {
   font-style: normal;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 0 6px;
   white-space: nowrap;
 }

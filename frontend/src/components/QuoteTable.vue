@@ -236,7 +236,7 @@ watch(
 .st-ic { width: 12px; height: 12px; }
 
 .price { font-size: var(--fs-md); }
-.pct { display: inline-block; padding: 0 4px; border-radius: 4px; }
+.pct { display: inline-block; padding: 0 4px; border-radius: var(--radius-sm); }
 .dim { color: var(--ink-2); }
 .dash { color: var(--ink-3); }
 

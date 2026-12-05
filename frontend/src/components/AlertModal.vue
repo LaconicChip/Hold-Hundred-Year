@@ -117,7 +117,7 @@ function goMessages() {
   font-size: var(--fs-sm);
   padding: 2px 8px;
   border: var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--up);
   color: var(--on-brand);
 }

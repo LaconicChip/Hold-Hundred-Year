@@ -66,7 +66,7 @@ function onEnd() {
   font-weight: 700;
   padding: 2px 8px;
   border: 2px solid var(--ink);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   background: var(--yellow);
 }

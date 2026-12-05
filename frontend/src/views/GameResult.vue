@@ -374,7 +374,7 @@ onMounted(load)
   margin: 0 2px;
   padding: 0 6px;
   border: var(--border-thin);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
   font-weight: 700;
 }
@@ -449,7 +449,7 @@ onMounted(load)
   position: relative;
   background: var(--card);
   border: 3px solid var(--ink);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow);
   min-height: 110px;
   display: flex;

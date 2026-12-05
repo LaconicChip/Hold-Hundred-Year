@@ -105,7 +105,7 @@ const curveOption = computed(() => buildCurveOption(view.value))
   font-size: var(--fs-xs);
   font-weight: 700;
   border: var(--border-thin);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 0 5px;
 }
 .kpi-tag.win { color: var(--up); border-color: var(--up); }
