@@ -127,10 +127,8 @@ public class SettlementService {
 
         // 步骤②④⑪：prev_close 双写、连板统计与三连板停牌核查、OHL 重置（停牌股全部冻结）
         Map<Long, UserStockState> stateByStock = settleStocks(userId, day, board);
-        // 步骤②续：当日挂单作废（2026-12-05）。必须早于下面的 T+1 解冻——解冻会把
-        // available_shares 直接置成 shares，挂单冻结的那部分若还在单子里就会被重复放出来。
-        pendingOrderService.expireAll(userId, day);
-        // 步骤③：T+1 解冻
+        // 步骤③：T+1 解冻（2026-12-05 隔夜挂单：解冻时必须扣掉卖单冻结量，
+        // 否则 available_shares 直接置成 shares 会把挂单冻结的那部分又放出去一次）
         List<UserPosition> positions = unfreezeT1(userId);
         // 步骤⑤：融资计息（spec §6.4 权威口径：日利率 = 年化 8% / 36）
         SysUser user = sysUserMapper.selectById(userId);
@@ -263,8 +261,11 @@ public class SettlementService {
     private List<UserPosition> unfreezeT1(long userId) {
         List<UserPosition> positions = userPositionMapper.selectList(
                 new LambdaQueryWrapper<UserPosition>().eq(UserPosition::getUserId, userId));
+        // 隔夜挂单（2026-12-05）：卖单冻结的可卖股数要留着过夜，不能被解冻覆盖
+        Map<Long, Integer> frozen = pendingOrderService.frozenSharesByStock(userId);
         for (UserPosition position : positions) {
-            position.setAvailableShares(position.getShares());
+            int held = frozen.getOrDefault(position.getStockId(), 0);
+            position.setAvailableShares(Math.max(0, position.getShares() - held));
             userPositionMapper.updateById(position);
         }
         return positions;

@@ -6,7 +6,9 @@ import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.game.model.dto.PendingOrderDTO;
 import com.holdhundredyear.game.model.dto.PlaceOrderDTO;
 import com.holdhundredyear.game.model.enums.EraCode;
+import com.holdhundredyear.game.model.enums.MarketState;
 import com.holdhundredyear.market.MarketStateService;
+import com.holdhundredyear.market.SettlementService;
 import com.holdhundredyear.market.QuoteBoardRegistry;
 import com.holdhundredyear.market.entity.SysUser;
 import com.holdhundredyear.market.entity.TradeRecord;
@@ -62,6 +64,7 @@ class PendingOrderServiceTest {
     @Autowired private UserPositionMapper userPositionMapper;
     @Autowired private UserPendingOrderMapper pendingOrderMapper;
     @Autowired private TradeRecordMapper tradeRecordMapper;
+    @Autowired private SettlementService settlementService;
 
     // ------------------------------------------------------------------ 冻结口径
 
@@ -267,37 +270,69 @@ class PendingOrderServiceTest {
         assertEquals(800, position(userId, STOCK).getShares());
     }
 
-    // ------------------------------------------------------------------ 作废
+    // ------------------------------------------------------------------ 隔夜 / 熔断
 
     @Test
-    void expireAllRefundsBothSidesAndMarksExpired() {
+    void ordersSurviveOvernightWithFrozenCashIntact() {
         long userId = seedInMarket();
-        givePosition(userId, STOCK, 1000, 1000);
         PendingOrderDTO buy = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
-        PendingOrderDTO sell = pendingOrderService.place(userId, sell(STOCK, "184.00", 600));
 
-        pendingOrderService.expireAll(userId, currentDay(userId));
+        // 跳过当日（收盘结算）：旧口径会在这里把挂单作废，隔夜挂单要留着
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
 
-        assertEquals("EXPIRED", order(userId, buy.getId()).getStatus());
-        assertEquals("EXPIRED", order(userId, sell.getId()).getStatus());
-        assertEquals(0, BigDecimal.ZERO.compareTo(frozenCash(userId)), "expired buy must release frozen cash");
-        assertEquals(1000, position(userId, STOCK).getAvailableShares(), "expired sell must release frozen shares");
+        assertEquals("PENDING", order(userId, buy.getId()).getStatus(), "隔夜挂单必须留到次日");
+        assertEquals(0, asDecimal("16005.00").compareTo(frozenCash(userId)),
+                "隔夜挂单的冻结资金不能被收盘放掉");
+        assertEquals(0, asDecimal("100000.00").compareTo(balance(userId)));
     }
 
     @Test
-    void voidAllMarksVoidedForCircuitBreaker() {
+    void overnightSellOrderStaysFrozenOutOfAvailable() {
         long userId = seedInMarket();
-        PendingOrderDTO dto = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
+        givePosition(userId, STOCK, 1000, 1000);
+        PendingOrderDTO sell = pendingOrderService.place(userId, sell(STOCK, "184.00", 600));
+
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+
+        assertEquals("PENDING", order(userId, sell.getId()).getStatus());
+        UserPosition position = position(userId, STOCK);
+        assertEquals(1000, position.getShares(), "总股数不变");
+        assertEquals(400, position.getAvailableShares(),
+                "T+1 解冻后仍要扣掉挂单冻结的 600 股，否则等于把这部分又放出去一次");
+    }
+
+    @Test
+    void voidAllOnlyVoidsTodaysOrders() {
+        long userId = seedInMarket();
+        PendingOrderDTO today = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
 
         pendingOrderService.voidAll(userId, currentDay(userId));
 
-        assertEquals("VOIDED", order(userId, dto.getId()).getStatus(),
-                "circuit breaker must void the day's orders");
+        assertEquals("VOIDED", order(userId, today.getId()).getStatus(),
+                "熔断要作废当日的单子");
         assertEquals(0, BigDecimal.ZERO.compareTo(frozenCash(userId)));
     }
 
     @Test
-    void listReturnsOnlyTodaysPendingOrders() {
+    void voidAllKeepsOvernightOrders() {
+        long userId = seedInMarket();
+        PendingOrderDTO old = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
+        // 手工把这一单挪到昨天，模拟隔夜老单
+        UserPendingOrder row = order(userId, old.getId());
+        row.setGameDay(currentDay(userId) - 1);
+        pendingOrderMapper.updateById(row);
+
+        pendingOrderService.voidAll(userId, currentDay(userId));
+
+        assertEquals("PENDING", order(userId, old.getId()).getStatus(),
+                "隔夜老单不该被今天的熔断清掉");
+        assertEquals(0, asDecimal("16005.00").compareTo(frozenCash(userId)), "老单冻结保持");
+    }
+
+    @Test
+    void listReturnsPendingOrdersIncludingOvernight() {
         long userId = seedInMarket();
         PendingOrderDTO keep = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
         PendingOrderDTO drop = pendingOrderService.place(userId, buy(STOCK, "155.00", LOT));
@@ -305,7 +340,7 @@ class PendingOrderServiceTest {
 
         List<PendingOrderDTO> list = pendingOrderService.list(userId);
 
-        assertEquals(1, list.size(), "cancelled orders must not show up");
+        assertEquals(1, list.size(), "已撤的单子不出现在列表里");
         assertEquals(keep.getId(), list.get(0).getId());
         assertNotNull(list.get(0).getStockName());
     }

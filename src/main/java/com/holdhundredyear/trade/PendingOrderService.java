@@ -30,7 +30,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 限价挂单（2026-12-05）：当日有效，每跳撮合，收盘未成交自动作废。
@@ -169,10 +171,10 @@ public class PendingOrderService {
 
     /**
      * 每跳撮合：由 {@code WorldTickService.tickOne} 在世界锁 + 板锁内、同一事务里调用。
-     * 只处理本局当日仍 PENDING 的单子；停牌股一律不成交（等复牌）。
+     * 处理本账户所有仍 PENDING 的单子（2026-12-05 隔夜挂单：含昨天没成交的）；停牌股一律不成交。
      */
     public void match(long userId, QuoteBoard board, UserGameState gs) {
-        List<UserPendingOrder> orders = pendingOrders(userId, gs.getCurrentDay());
+        List<UserPendingOrder> orders = pendingOrders(userId);
         if (orders.isEmpty()) {
             return;
         }
@@ -302,30 +304,34 @@ public class PendingOrderService {
         pendingOrderMapper.updateById(order);
     }
 
-    // ------------------------------------------------------------------ 收盘 / 熔断作废
+    // ------------------------------------------------------------------ 熔断作废
 
-    /** 收盘作废：当日仍 PENDING 的单子全部退回冻结并转 EXPIRED。必须早于 T+1 解冻。 */
-    public void expireAll(long userId, int day) {
-        releaseAll(userId, day, "EXPIRED");
-    }
-
-    /** 熔断提前收工作废（spec 附录 A.1 纪元 5）：当日挂单全部转 VOIDED 并退回冻结。 */
+    /**
+     * 熔断提前收工作废（spec 附录 A.1 纪元 5）：<b>当日</b>挂的单全部转 VOIDED 并退回冻结。
+     *
+     * <p>2026-12-05 起挂单支持隔夜，所以这里只作废当天的——昨天没成交的老单子不该被今天的
+     * 熔断一起清掉（玩家隔夜挂单图的就是"明天开盘帮我排队"）。
+     *
+     * <p>收盘不再作废挂单（那是旧口径）：{@code SettlementService} 里已不再调 {@code expireAll}，
+     * 改为在 {@code unfreezeT1} 里扣掉卖单冻结量，让单子连同冻结一起过夜。
+     */
     public void voidAll(long userId, int day) {
-        int voided = releaseAll(userId, day, "VOIDED");
-        if (voided > 0) {
-            notifyPublisher.system(userId, day, "熔断：挂单作废",
-                    "今天触发了熔断，盘中挂单全部作废，冻结的资金与可卖股数已原路退回。");
-        }
-    }
-
-    private int releaseAll(long userId, int day, String status) {
-        List<UserPendingOrder> orders = pendingOrders(userId, day);
+        List<UserPendingOrder> orders = pendingOrderMapper.selectList(
+                new LambdaQueryWrapper<UserPendingOrder>()
+                        .eq(UserPendingOrder::getUserId, userId)
+                        .eq(UserPendingOrder::getGameDay, day)
+                        .eq(UserPendingOrder::getStatus, "PENDING")
+                        .orderByAsc(UserPendingOrder::getId));
         for (UserPendingOrder order : orders) {
             release(order);
-            order.setStatus(status);
+            order.setStatus("VOIDED");
             pendingOrderMapper.updateById(order);
         }
-        return orders.size();
+        if (!orders.isEmpty()) {
+            notifyPublisher.system(userId, day, "熔断：当日挂单作废",
+                    "今天触发了熔断，今天挂的单全部作废，冻结的资金与可卖股数已原路退回；"
+                            + "隔夜的老单子不受影响。");
+        }
     }
 
     /** 退回尚未成交部分的冻结：买单按股数比例退 frozen_cash，卖单退 available_shares。 */
@@ -349,12 +355,12 @@ public class PendingOrderService {
 
     // ------------------------------------------------------------------ 查询
 
-    /** 当日仍挂着的单子（前端挂单列表）。 */
+    /** 仍挂着的单子（前端「当前委托」列表）：含隔夜的老单子。 */
     public List<PendingOrderDTO> list(long userId) {
         UserGameState gs = gameState(userId);
         QuoteBoard board = quoteBoardRegistry.getOrLoad(userId);
         List<PendingOrderDTO> result = new ArrayList<>();
-        for (UserPendingOrder order : pendingOrders(userId, gs.getCurrentDay())) {
+        for (UserPendingOrder order : pendingOrders(userId)) {
             result.add(toDto(order, board.quote(order.getStockId())));
         }
         return result;
@@ -362,12 +368,29 @@ public class PendingOrderService {
 
     // ------------------------------------------------------------------ 内部工具
 
-    private List<UserPendingOrder> pendingOrders(long userId, int day) {
+    /**
+     * 该账户所有仍挂着的单子（2026-12-05 隔夜挂单：不再限当日）。
+     *
+     * <p>原先是「当日有效、收盘作废」；改成跨日有效后，挂单会一直留到成交或撤单。
+     * 隔夜的卖单冻结量在 {@code SettlementService.unfreezeT1} 里要扣掉——否则 T+1 解冻
+     * 把 available_shares 直接置成 shares，等于把冻结的股份又放出去一次。
+     */
+    private List<UserPendingOrder> pendingOrders(long userId) {
         return pendingOrderMapper.selectList(new LambdaQueryWrapper<UserPendingOrder>()
                 .eq(UserPendingOrder::getUserId, userId)
-                .eq(UserPendingOrder::getGameDay, day)
                 .eq(UserPendingOrder::getStatus, "PENDING")
                 .orderByAsc(UserPendingOrder::getId));
+    }
+
+    /** 该账户各票被挂单冻结的可卖股数（T+1 解冻时要用：available = shares − 这个量）。 */
+    public Map<Long, Integer> frozenSharesByStock(long userId) {
+        Map<Long, Integer> frozen = new LinkedHashMap<>();
+        for (UserPendingOrder order : pendingOrders(userId)) {
+            if ("SELL".equals(order.getSide())) {
+                frozen.merge(order.getStockId(), order.remainingShares(), Integer::sum);
+            }
+        }
+        return frozen;
     }
 
     /** 买单冻结额 = 限价 × 股数 + 按该金额算的佣金（佣金最低 5 元按整单收一次）。 */
