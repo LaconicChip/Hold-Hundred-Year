@@ -7,6 +7,7 @@ import com.holdhundredyear.event.DanmuService;
 import com.holdhundredyear.event.EventFactory;
 import com.holdhundredyear.event.MainScriptService;
 import com.holdhundredyear.event.NotifyPublisher;
+import com.holdhundredyear.game.constants.EraTilt;
 import com.holdhundredyear.game.constants.GameConstants;
 import com.holdhundredyear.game.constants.StockDefs;
 import com.holdhundredyear.game.constants.StockDefs.StockDef;
@@ -23,6 +24,7 @@ import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
 import com.holdhundredyear.trade.MarginService;
 import com.holdhundredyear.trade.PendingOrderService;
+import com.holdhundredyear.world.EraScheduler;
 import com.holdhundredyear.world.WorldRandom;
 import com.holdhundredyear.ws.MarketSnapshot;
 import com.holdhundredyear.ws.PushService;
@@ -157,6 +159,11 @@ public class WorldTickService {
                 muMkt = -muMkt;
             }
             Map<String, Double> sectorCoefs = segment.sectorCoefs();
+            // 纪元内结构性倾斜（2026-12-05，spec 附录 A.1）：二八分化 / 机构抱团 / 拥挤度与反噬。
+            // 纯函数、不消费随机数：只读纪元序号、当日在纪元内的相对位置、个股 β 与板块。
+            EraScheduler.EraInstance era = board.getCurrentEra();
+            double eraProgress = eraProgress(era, gs.getCurrentDay());
+            double crowding = EraTilt.crowdingOf(gs.getWorldSeed());
             Map<Long, Double> returns = new HashMap<>();
 
             for (Quote q : board.getQuotes().values()) {
@@ -183,7 +190,8 @@ public class WorldTickService {
                 double r = volEngine.rawReturn(q, def, muMkt, sectorCoefs, board.getVolRegime(), tick, ctx, rng)
                         + marketShock * def.policyBeta()
                         + board.getShocks().consumeStock(q.getStockId())
-                        + sealMachine.magnetDrift(q);
+                        + sealMachine.magnetDrift(q)
+                        + EraTilt.extraDrift(era.eraIndex(), eraProgress, def, crowding);
                 double newPrice = Math.max(q.limitDownPrice(),
                         Math.min(q.limitUpPrice(), Quote.round2(prev * (1 + r))));
                 q.setCurrent(newPrice);
@@ -343,6 +351,15 @@ public class WorldTickService {
         gs.setTickIndex(board.getTickIndex());
         gs.setIndexValue(board.getIndexValue());
         userGameStateMapper.updateById(gs);
+    }
+
+    /** 当日在本纪元内的相对位置（0~1）：逐日递增机制（机构抱团、拥挤度）靠它。纪元只有一天时回退 0。 */
+    private static double eraProgress(EraScheduler.EraInstance era, int day) {
+        int len = era.endDay() - era.startDay() + 1;
+        if (len <= 1) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(1.0, (day - era.startDay()) / (double) (len - 1)));
     }
 
     /** 组装每跳行情推送快照（Task 10.2）：tickIndex、等权指数与 24 只个股的 current/涨跌幅。 */
