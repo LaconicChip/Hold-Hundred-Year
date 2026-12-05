@@ -14,9 +14,9 @@
       </dl>
     </div>
 
-    <!-- 休市横幅（优先级最高） -->
-    <div v-if="closedReason" class="trade-banner">
-      <SvgIcon name="alert" class="banner-ic" />{{ closedReason }}
+    <!-- 休市横幅：市价要开盘才能成交，限价委托则作为隔夜委托留到次日 -->
+    <div v-if="!isOpen" class="trade-banner">
+      <SvgIcon name="alert" class="banner-ic" />休市中 · 限价委托将作为隔夜委托留到次日
     </div>
 
     <div class="trade-ticket">
@@ -34,7 +34,7 @@
       <div class="mode-tabs">
         <button class="mode-tab" :class="{ on: mode === 'market' }" @click="mode = 'market'">市价</button>
         <button class="mode-tab" :class="{ on: mode === 'limit' }" @click="mode = 'limit'">限价</button>
-        <span class="mode-hint">{{ mode === 'market' ? '按现价立刻成交' : '触价才成交 · 可隔夜' }}</span>
+        <span class="mode-hint">{{ mode === 'market' ? '按现价立刻成交' : (isOpen ? '触价才成交 · 收盘自动作废' : '隔夜委托 · 留到次日') }}</span>
       </div>
 
       <!-- 限价输入 -->
@@ -109,7 +109,7 @@
         <span>当前委托</span>
         <span v-if="orders.length" class="num">{{ orders.length }} 笔</span>
       </div>
-      <div v-if="!orders.length" class="order-none">没有挂单——限价委托会留在这里过夜</div>
+      <div v-if="!orders.length" class="order-none">没有挂单——盘中挂的收盘自动作废，收盘后挂的是隔夜委托</div>
       <div v-for="o in orders" :key="o.id" class="order-item">
         <div class="order-main">
           <span class="order-side" :class="o.side === 'BUY' ? 'buy' : 'sell'">
@@ -240,7 +240,11 @@ function setHalf() {
 }
 
 const validQty = computed(() => qty.value > 0 && qty.value % 100 === 0)
-const closedReason = computed(() => (props.isOpen ? '' : '休市中，无法下单'))
+// 休市时市价委托没有撮合对手方，只有开盘才能成交；限价委托则是隔夜委托（留到次日）。
+const closedReason = computed(() => {
+  if (props.isOpen) return ''
+  return mode.value === 'limit' ? '' : '休市中，市价委托要开盘才能成交'
+})
 
 // 禁用原因（按优先级逐条）
 const activeReason = computed(() => {
@@ -262,7 +266,9 @@ const activeReason = computed(() => {
 const activeDisabled = computed(() => !!activeReason.value || loading.value)
 const submitLabel = computed(() => {
   const verb = side.value === 'buy' ? '买入' : '卖出'
-  return mode.value === 'limit' ? `挂${verb}单` : `市价${verb}`
+  if (mode.value === 'market') return `市价${verb}`
+  // 休市时挂的是隔夜委托，按钮上要说清楚
+  return props.isOpen ? `挂${verb}单` : `隔夜挂${verb}单`
 })
 
 async function submit() {

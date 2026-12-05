@@ -351,8 +351,8 @@ const option = computed(() => {
 .bs-b { background: var(--up); }
 .bs-s { background: var(--down); }
 .closed-badge { margin-left: 4px; }
-.chart { width: 100%; height: 320px; }
+.chart { width: 100%; height: clamp(320px, 42vh, 520px); }
 .chart-wrap { position: relative; width: 100%; }
-.chart-empty { height: 320px; }
+.chart-empty { height: clamp(320px, 42vh, 520px); }
 .chart-mascot { width: 56px; height: 56px; opacity: 0.8; }
 </style>

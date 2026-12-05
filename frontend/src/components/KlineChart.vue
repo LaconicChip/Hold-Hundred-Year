@@ -475,7 +475,7 @@ const option = computed(() => {
 }
 .bs-b { background: var(--up); }
 .bs-s { background: var(--down); }
-.chart { width: 100%; height: 400px; position: relative; overflow: hidden; }
-.chart-empty { height: 320px; }
+.chart { width: 100%; height: clamp(400px, 46vh, 560px); position: relative; overflow: hidden; }
+.chart-empty { height: clamp(320px, 42vh, 520px); }
 .chart-mascot { width: 56px; height: 56px; opacity: 0.8; }
 </style>

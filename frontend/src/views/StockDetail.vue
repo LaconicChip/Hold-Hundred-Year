@@ -91,6 +91,53 @@
             <span class="tm-shares">×{{ t.shares }}</span>
           </span>
         </div>
+        <!-- 我的持仓卡片 -->
+        <div class="pos-card card">
+          <div class="pos-head">
+            <span class="pos-title">
+              <SvgIcon name="wallet" class="pos-ic" />我的持仓
+            </span>
+            <span v-if="position" class="tag">持有 {{ position.shares }} 股</span>
+          </div>
+
+          <div v-if="!position" class="empty pos-empty">
+            <SvgIcon name="bull" class="pos-mascot" />
+            <span class="empty-title">尚未持有该股</span>
+            <span class="empty-desc">在上面下个买单，就能在这儿看到浮盈浮亏</span>
+          </div>
+
+          <div v-else class="scroll-x">
+            <table class="tbl pos-table">
+              <thead>
+                <tr>
+                  <th>股数</th>
+                  <th>可用</th>
+                  <th>成本价</th>
+                  <th>现价</th>
+                  <th>市值</th>
+                  <th>浮盈浮亏</th>
+                  <th>盈亏率</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="num">{{ position.shares }}</td>
+                  <td class="num">{{ position.availableShares }}</td>
+                  <td class="num">{{ fmtPrice(position.costPrice, digits) }}</td>
+                  <td class="num" :class="priceCls(position.current - position.costPrice)">
+                    {{ fmtPrice(position.current, digits) }}
+                  </td>
+                  <td class="num">{{ position.marketValue.toFixed(2) }}</td>
+                  <td class="num" :class="priceCls(position.profit)">{{ fmtMoney(position.profit) }}</td>
+                  <td class="num" :class="priceCls(position.profit)">{{ fmtPct(position.profitPct) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 该股消息流：跟行情同栏，读完图就能看消息 -->
+        <StockMsgList :stock-id="stock.id" />
       </div>
 
       <aside class="detail-side">
@@ -110,53 +157,8 @@
       </aside>
     </div>
 
-    <!-- 我的持仓卡片 -->
-    <div class="pos-card card">
-      <div class="pos-head">
-        <span class="pos-title">
-          <SvgIcon name="wallet" class="pos-ic" />我的持仓
-        </span>
-        <span v-if="position" class="tag">持有 {{ position.shares }} 股</span>
-      </div>
-
-      <div v-if="!position" class="empty pos-empty">
-        <SvgIcon name="bull" class="pos-mascot" />
-        <span class="empty-title">尚未持有该股</span>
-        <span class="empty-desc">在上面下个买单，就能在这儿看到浮盈浮亏</span>
-      </div>
-
-      <div v-else class="scroll-x">
-        <table class="tbl pos-table">
-          <thead>
-            <tr>
-              <th>股数</th>
-              <th>可用</th>
-              <th>成本价</th>
-              <th>现价</th>
-              <th>市值</th>
-              <th>浮盈浮亏</th>
-              <th>盈亏率</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="num">{{ position.shares }}</td>
-              <td class="num">{{ position.availableShares }}</td>
-              <td class="num">{{ fmtPrice(position.costPrice, digits) }}</td>
-              <td class="num" :class="priceCls(position.current - position.costPrice)">
-                {{ fmtPrice(position.current, digits) }}
-              </td>
-              <td class="num">{{ position.marketValue.toFixed(2) }}</td>
-              <td class="num" :class="priceCls(position.profit)">{{ fmtMoney(position.profit) }}</td>
-              <td class="num" :class="priceCls(position.profit)">{{ fmtPct(position.profitPct) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
 
     <!-- 该股消息流卡片 -->
-    <StockMsgList :stock-id="stock.id" />
 
   </div>
 </template>

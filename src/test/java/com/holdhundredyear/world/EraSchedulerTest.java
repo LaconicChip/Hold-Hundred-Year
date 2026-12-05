@@ -40,7 +40,7 @@ class EraSchedulerTest {
     @Test
     void eraDisplayNamesMatchSpecExactly() {
         String[] expectedNames = {"牛市启动", "杠杆疯牛", "股灾降临", "二次探底", "熔断开局",
-                "价值重估", "贸易战熊市", "成长接力", "抱团极致", "盛夏崩盘", "二次探底·政策底"};
+                "价值重估", "贸易战熊市", "赛道轮动", "天量成交", "拥挤反噬", "二次探底·政策底"};
         EraCode[] codes = EraCode.values();
         assertEquals(expectedNames.length, codes.length);
         for (int i = 0; i < codes.length; i++) {
