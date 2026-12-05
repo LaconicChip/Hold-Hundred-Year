@@ -509,7 +509,7 @@ watch(stockId, async () => {
     bottom: 0;
     top: auto;
     z-index: 900;
-    max-height: 46vh;
+    max-height: 40vh;
     overflow-y: auto;
     background: var(--paper);
     border-top: var(--border);

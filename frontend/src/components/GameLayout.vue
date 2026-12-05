@@ -15,6 +15,7 @@
       <nav class="nav">
         <router-link
           v-for="item in navItems"
+          v-show="item.key !== 'saves' || isMobile"
           :key="item.key"
           :to="item.to"
           class="nav-item"
@@ -142,7 +143,9 @@ const navItems = computed(() => [
   { key: 'messages', label: '消息', icon: 'bell', to: '/messages' },
   { key: 'leaderboard', label: '排行', icon: 'trophy', to: '/leaderboard' },
   { key: 'summary', label: '日报', icon: 'newspaper', to: '/summary' },
-  { key: 'result', label: '结算', icon: 'cert', to: '/result' }
+  { key: 'result', label: '结算', icon: 'cert', to: '/result' },
+  // 窄屏下 side-foot 被隐藏，存档架入口必须进底部导航，否则手机端退不回存档架
+  { key: 'saves', label: '存档架', icon: 'logout', to: '/saves' }
 ])
 
 const unread = computed(() => (messages.unreadCount > 0 ? messages.unreadCount : 0))
