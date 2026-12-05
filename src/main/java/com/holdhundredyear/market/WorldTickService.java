@@ -6,6 +6,7 @@ import com.holdhundredyear.common.ErrorCode;
 import com.holdhundredyear.event.DanmuService;
 import com.holdhundredyear.event.EventFactory;
 import com.holdhundredyear.event.MainScriptService;
+import com.holdhundredyear.event.NotifyPublisher;
 import com.holdhundredyear.game.constants.GameConstants;
 import com.holdhundredyear.game.constants.StockDefs;
 import com.holdhundredyear.game.constants.StockDefs.StockDef;
@@ -21,6 +22,7 @@ import com.holdhundredyear.market.mapper.UserStockStateMapper;
 import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
 import com.holdhundredyear.trade.MarginService;
+import com.holdhundredyear.trade.PendingOrderService;
 import com.holdhundredyear.world.WorldRandom;
 import com.holdhundredyear.ws.MarketSnapshot;
 import com.holdhundredyear.ws.PushService;
@@ -69,6 +71,8 @@ public class WorldTickService {
     private final DanmuService danmuService;
     private final MainScriptService mainScriptService;
     private final PushService pushService;
+    private final NotifyPublisher notifyPublisher;
+    private final PendingOrderService pendingOrderService;
     private final TransactionTemplate transactionTemplate;
 
     private final VolatilityEngine volEngine = new VolatilityEngine();
@@ -85,6 +89,8 @@ public class WorldTickService {
                             DanmuService danmuService,
                             MainScriptService mainScriptService,
                             PushService pushService,
+                            NotifyPublisher notifyPublisher,
+                            PendingOrderService pendingOrderService,
                             PlatformTransactionManager transactionManager) {
         this.quoteBoardRegistry = quoteBoardRegistry;
         this.marketStateService = marketStateService;
@@ -96,6 +102,8 @@ public class WorldTickService {
         this.danmuService = danmuService;
         this.mainScriptService = mainScriptService;
         this.pushService = pushService;
+        this.notifyPublisher = notifyPublisher;
+        this.pendingOrderService = pendingOrderService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -197,11 +205,21 @@ public class WorldTickService {
             // ETF：指数算完之后按跟踪标的折算（大盘跟指数、科创/新能源跟成分股等权篮子）
             updateEtfs(board);
 
-            // 熔断判定（仅上午、熔断日）：指数日内跌幅触及 -7% 当跳提前收盘
+            // 熔断判定（仅上午、熔断日），两条先到先停：
+            //  ① 固定跳数到点（13~30 跳，独立盐 "circuitcut"+day）——保证"熔断日一定提前收工"，
+            //     不依赖指数是否跌得到 -7%（开盘补强跳空是 -6%~-8%，掷到 -6% 那档就可能全天触发不了）；
+            //  ② 指数日内跌幅触及 -7% 当跳提前收盘（保留为"更早触发"的那条路）。
             if (board.isCircuitBreakerDay() && state == MarketState.MORNING_OPEN
-                    && board.getIndexValue() / board.getPrevIndex() - 1 <= -GameConstants.CIRCUIT_BREAKER_DROP) {
+                    && (tick + 1 >= circuitBreakerCutTick(gs)
+                        || board.getIndexValue() / board.getPrevIndex() - 1 <= -GameConstants.CIRCUIT_BREAKER_DROP)) {
                 board.setTickIndex(tick + 1);
                 persistSnapshot(userId, board, gs);
+                notifyPublisher.system(userId, gs.getCurrentDay(), "熔断：提前收市",
+                        "指数" + String.format("%.2f", board.getIndexValue() / board.getPrevIndex() * 100 - 100)
+                                + "%，触发熔断机制，今天只交易到第 " + (tick + 1) + " 跳就收盘——"
+                                + "还没反应过来就下班了。");
+                // 熔断日挂单作废（spec 附录 A.1 纪元 5）：冻结的资金与可卖股数原路退回
+                pendingOrderService.voidAll(userId, gs.getCurrentDay());
                 marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
                 settlementService.settle(userId);
                 return;
@@ -211,6 +229,9 @@ public class WorldTickService {
             eventFactory.maybeRoll(userId, gs, board);
             danmuService.maybePush(userId, board);
             mainScriptService.tick(userId, gs, board);
+            // 限价挂单撮合（2026-12-05）：本跳价格已定，触价的单子在这里成交。
+            // 放在 intradayCheck 之前——成交会改余额与持仓，担保比例必须看到成交后的账。
+            pendingOrderService.match(userId, board, gs);
 
             // 每跳行情推送（Task 10.2）：本跳已完成实际推进（非早退分支）即下发快照；
             // pushQuotes 内部再按「在线 + 非快进悬挂」过滤，离线/快进期间天然静默
@@ -234,6 +255,22 @@ public class WorldTickService {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * 熔断日提前收工的跳数（spec 附录 A.1 纪元 5）：按独立盐 {@code "circuitcut"+day} 掷出
+     * {@code CIRCUIT_BREAKER_MIN_TICKS ~ CIRCUIT_BREAKER_MAX_TICKS}（13~30）之间的一个值。
+     *
+     * <p>独立盐是刻意的：{@code "circuit"+day} 已被开盘补强跳空按"每股一个 double"消费光，
+     * 复用会把开盘价格全部打乱；换成新盐则老存档的开盘补强一字不变，只多了这一颗骰子。
+     *
+     * <p>不落库：纯函数（worldSeed + day → 跳数），盘中重启重算得到同一个值，与
+     * {@code circuitBreakerDay} 标记一样属于"当日上下文"。
+     */
+    private int circuitBreakerCutTick(UserGameState gs) {
+        Random rng = WorldRandom.of(gs.getWorldSeed(), "circuitcut" + gs.getCurrentDay());
+        int span = GameConstants.CIRCUIT_BREAKER_MAX_TICKS - GameConstants.CIRCUIT_BREAKER_MIN_TICKS + 1;
+        return GameConstants.CIRCUIT_BREAKER_MIN_TICKS + rng.nextInt(span);
     }
 
     /**

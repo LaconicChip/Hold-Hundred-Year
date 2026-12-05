@@ -1,6 +1,7 @@
--- 《你持有一百年看看》schema v1 (16 tables)
+-- 《你持有一百年看看》schema v1 (17 tables)
 -- 2026-10-25：价格类列 2 位小数 → 3 位（ETF 按 0.001 报价；股票仍按 2 位展示）
 -- 2026-12-04：sys_user.username 不再唯一（存档重命名允许同名，spec 附录 A.6）
+-- 2026-12-05：限价挂单（user_pending_order）与 sys_user.frozen_cash（挂买单冻结资金）
 
 CREATE TABLE IF NOT EXISTS sys_user (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -9,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
     balance DECIMAL(12,2) NOT NULL,
     debt DECIMAL(12,2) NOT NULL,
     shark_debt DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    frozen_cash DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -217,4 +219,31 @@ CREATE TABLE IF NOT EXISTS user_shark_loan (
     status VARCHAR(16) NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_user_status (user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 限价挂单（2026-12-05，spec 附录 A.1 纪元 3「流动性枯竭」与纪元 5「熔断日挂单作废」的落点）：
+-- 当日有效——收盘未成交即 EXPIRED，熔断提前收工即 VOIDED，两者都会退回冻结的资金/可卖股数。
+--
+-- 冻结口径（刻意不扣 balance）：
+--   买单冻结 sys_user.frozen_cash = limit_price × shares + 预估佣金；balance 仍是"总现金"，
+--   净资产 = balance + 市值 − 负债 才不会因为挂单而缩水。可用现金 = balance − frozen_cash。
+--   卖单冻结 user_position.available_shares（shares 不动，市值口径不受影响）。
+--
+-- status：PENDING 挂单中 / FILLED 完全成交 / CANCELLED 玩家撤单 /
+--         EXPIRED 收盘未成交自动作废 / VOIDED 熔断提前收工作废。
+-- filled_shares 支持部分成交（纪元 3 跌停封死时每跳只成交委托量的两成）。
+CREATE TABLE IF NOT EXISTS user_pending_order (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    stock_id BIGINT NOT NULL,
+    side VARCHAR(8) NOT NULL,
+    limit_price DECIMAL(10,3) NOT NULL,
+    shares INT NOT NULL,
+    filled_shares INT NOT NULL DEFAULT 0,
+    status VARCHAR(16) NOT NULL,
+    game_day INT NOT NULL,
+    created_tick INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user_status (user_id, status),
+    INDEX idx_user_day (user_id, game_day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

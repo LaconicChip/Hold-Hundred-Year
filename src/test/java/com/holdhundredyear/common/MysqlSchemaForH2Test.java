@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * "解压即玩"的可行性契约：权威 schema.sql 经 {@link MysqlSchemaForH2} 翻译后，必须能在
- * H2(MySQL 兼容模式) 上建出全部 16 张表，并且游戏真正依赖的三种 MySQL 写法照常工作——
+ * H2(MySQL 兼容模式) 上建出全部 17 张表，并且游戏真正依赖的三种 MySQL 写法照常工作——
  * `INSERT IGNORE`（播种 stock_info）、`SELECT ... FOR UPDATE`（交易悲观锁）、
  * `TINYINT(1)` 读回 Boolean（halted / is_st / is_read）。
  *
@@ -33,7 +33,7 @@ class MysqlSchemaForH2Test {
         try (Connection c = DriverManager.getConnection(URL, "sa", "")) {
             exec(c, statements);
             exec(c, statements); // 文件库第二次启动会重跑：必须幂等
-            assertEquals(16, tableCount(c), "all 16 tables must exist on H2");
+            assertEquals(17, tableCount(c), "all 17 tables must exist on H2");
 
             try (Statement s = c.createStatement()) {
                 s.execute("INSERT INTO stock_info (id, stock_code, stock_name, sector, base_price, beta, index_weight) "

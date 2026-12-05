@@ -53,6 +53,13 @@
             <span class="rack-count">{{ saves.length }} 份存档</span>
           </button>
 
+          <div v-if="expanded && emptySaves.length" class="purge-row">
+            <span class="purge-tip">{{ emptySaves.length }} 份存档还没开盘（零数据）</span>
+            <button class="btn btn-sm" :disabled="busy" @click="onPurgeEmpty">
+              <SvgIcon name="close" class="btn-ic" />清理未开盘存档
+            </button>
+          </div>
+
           <div v-if="expanded" class="save-list">
             <article v-for="s in saves" :key="s.id" class="save-card">
               <div class="save-top">
@@ -168,6 +175,12 @@ const draftName = ref('')
 
 // 最近玩过的那一份（后端已按 lastPlayedAt 倒序）
 const latest = computed(() => saves.value[0] || null)
+
+// 还没开盘的零数据存档：换模式时新建一份、把旧的那份原样留在架上就是这种。
+// 不自动删（玩家可能只是先建着看看），只在存档架里给一个一键清理入口。
+const emptySaves = computed(() =>
+  saves.value.filter((s) => !s.finished && s.marketState === 'NOT_STARTED')
+)
 
 onMounted(async () => {
   showCarriedNotice()
@@ -314,8 +327,44 @@ async function onDelete(s) {
   }
 }
 
-function reportError(e) {
-  const msg = e && e.message ? e.message : '操作失败，请稍后再试'
+// 一键清理未开盘存档：逐份走 deleteSave（后端 purgeSave 清全部按 user_id 分表的数据），
+// 删到当前进入的那份就顺手清本地会话。逐份串行、中途失败即停并如实报错，不吞异常。
+async function onPurgeEmpty() {
+  if (busy.value || !emptySaves.value.length) return
+  const list = emptySaves.value
+  const tip = `共 ${list.length} 份：${list.map((s) => s.name).join('、')}。`
+    + '这些存档还没开盘，没有持仓、成交与日K，删掉不会丢任何进度。'
+  try {
+    await ElMessageBox.confirm(tip, '清理未开盘的存档？', {
+      type: 'warning',
+      confirmButtonText: '清理',
+      cancelButtonText: '留着'
+    })
+  } catch {
+    return
+  }
+  busy.value = true
+  busyAction.value = 'purge'
+  let done = 0
+  try {
+    for (const s of list) {
+      await deleteSave(s.id)
+      if (user.userId === s.id) user.logout()
+      if (editingId.value === s.id) cancelRename()
+      done++
+    }
+    ElMessage.success({ message: `已清理 ${done} 份未开盘存档`, grouping: true })
+    await load()
+  } catch (e) {
+    reportError(e)
+    if (done > 0) await load()
+  } finally {
+    busy.value = false
+    busyAction.value = ''
+  }
+}
+
+function reportError(e) {  const msg = e && e.message ? e.message : '操作失败，请稍后再试'
   errText.value = msg
   ElMessage.error({ message: msg, grouping: true })
 }
@@ -497,6 +546,19 @@ function reportError(e) {
   margin-top: var(--sp-2);
   text-align: left;
 }
+
+/* 未开盘存档的清理行：贴在存档架顶上一条，不抢主入口的注意力 */
+.purge-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 4px 0;
+  margin-top: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.purge-tip { min-width: 0; }
 
 /* 存档架是一张主纸：每份存档只留 1px 行线，不再各自套描边卡 */
 .save-card {

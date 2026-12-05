@@ -27,6 +27,7 @@ import com.holdhundredyear.market.mapper.UserStockStateMapper;
 import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
 import com.holdhundredyear.trade.MarginService;
+import com.holdhundredyear.trade.PendingOrderService;
 import com.holdhundredyear.trade.SharkService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Service;
@@ -70,6 +71,7 @@ public class SettlementService {
     private final NpcService npcService;
     private final ProgressService progressService;
     private final EventFactory eventFactory;
+    private final PendingOrderService pendingOrderService;
 
     public SettlementService(UserGameStateMapper userGameStateMapper,
                              UserStockStateMapper userStockStateMapper,
@@ -84,7 +86,8 @@ public class SettlementService {
                              SharkService sharkService,
                              NpcService npcService,
                              ProgressService progressService,
-                             EventFactory eventFactory) {
+                             EventFactory eventFactory,
+                             PendingOrderService pendingOrderService) {
         this.userGameStateMapper = userGameStateMapper;
         this.userStockStateMapper = userStockStateMapper;
         this.stockDailyBarMapper = stockDailyBarMapper;
@@ -99,6 +102,7 @@ public class SettlementService {
         this.npcService = npcService;
         this.progressService = progressService;
         this.eventFactory = eventFactory;
+        this.pendingOrderService = pendingOrderService;
     }
 
     /**
@@ -123,6 +127,9 @@ public class SettlementService {
 
         // 步骤②④⑪：prev_close 双写、连板统计与三连板停牌核查、OHL 重置（停牌股全部冻结）
         Map<Long, UserStockState> stateByStock = settleStocks(userId, day, board);
+        // 步骤②续：当日挂单作废（2026-12-05）。必须早于下面的 T+1 解冻——解冻会把
+        // available_shares 直接置成 shares，挂单冻结的那部分若还在单子里就会被重复放出来。
+        pendingOrderService.expireAll(userId, day);
         // 步骤③：T+1 解冻
         List<UserPosition> positions = unfreezeT1(userId);
         // 步骤⑤：融资计息（spec §6.4 权威口径：日利率 = 年化 8% / 36）

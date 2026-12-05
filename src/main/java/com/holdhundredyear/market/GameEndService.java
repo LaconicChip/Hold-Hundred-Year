@@ -18,6 +18,7 @@ import com.holdhundredyear.market.entity.UserEra;
 import com.holdhundredyear.market.entity.UserGameState;
 import com.holdhundredyear.market.entity.UserIpoRecord;
 import com.holdhundredyear.market.entity.UserMessage;
+import com.holdhundredyear.market.entity.UserPendingOrder;
 import com.holdhundredyear.market.entity.UserPosition;
 import com.holdhundredyear.market.entity.UserScriptDay;
 import com.holdhundredyear.market.entity.UserSharkLoan;
@@ -33,6 +34,7 @@ import com.holdhundredyear.market.mapper.UserEraMapper;
 import com.holdhundredyear.market.mapper.UserGameStateMapper;
 import com.holdhundredyear.market.mapper.UserIpoRecordMapper;
 import com.holdhundredyear.market.mapper.UserMessageMapper;
+import com.holdhundredyear.market.mapper.UserPendingOrderMapper;
 import com.holdhundredyear.market.mapper.UserPositionMapper;
 import com.holdhundredyear.market.mapper.UserScriptDayMapper;
 import com.holdhundredyear.market.mapper.UserSharkLoanMapper;
@@ -81,6 +83,7 @@ public class GameEndService {
     private final UserTitleMapper userTitleMapper;
     private final GameEventMapper gameEventMapper;
     private final StockDailyBarMapper stockDailyBarMapper;
+    private final UserPendingOrderMapper pendingOrderMapper;
     private final QuoteBoardRegistry quoteBoardRegistry;
     private final EventFactory eventFactory;
     private final NpcService npcService;
@@ -101,6 +104,7 @@ public class GameEndService {
                           UserTitleMapper userTitleMapper,
                           GameEventMapper gameEventMapper,
                           StockDailyBarMapper stockDailyBarMapper,
+                          UserPendingOrderMapper pendingOrderMapper,
                           UserSharkLoanMapper userSharkLoanMapper,
                           QuoteBoardRegistry quoteBoardRegistry,
                           EventFactory eventFactory,
@@ -121,6 +125,7 @@ public class GameEndService {
         this.userTitleMapper = userTitleMapper;
         this.gameEventMapper = gameEventMapper;
         this.stockDailyBarMapper = stockDailyBarMapper;
+        this.pendingOrderMapper = pendingOrderMapper;
         this.userSharkLoanMapper = userSharkLoanMapper;
         this.quoteBoardRegistry = quoteBoardRegistry;
         this.eventFactory = eventFactory;
@@ -231,6 +236,9 @@ public class GameEndService {
                 .eq(UserSharkLoan::getUserId, userId));
         gameEventMapper.delete(new LambdaQueryWrapper<GameEvent>()
                 .eq(GameEvent::getUserId, userId));
+        // 限价挂单（2026-12-05）：按 user_id 分表，删档必须一起清，否则留下孤儿挂单
+        pendingOrderMapper.delete(new LambdaQueryWrapper<UserPendingOrder>()
+                .eq(UserPendingOrder::getUserId, userId));
         eventFactory.clearPending(userId);
         npcService.clearUserState(userId);
         corporateActionService.clearUserState(userId);

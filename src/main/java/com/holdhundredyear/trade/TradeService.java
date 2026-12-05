@@ -50,8 +50,9 @@ public class TradeService {
     private static final BigDecimal COMMISSION_RATE = BigDecimal.valueOf(GameConstants.COMMISSION_RATE);
     private static final BigDecimal COMMISSION_MIN =
             BigDecimal.valueOf(GameConstants.COMMISSION_MIN).setScale(2, RoundingMode.HALF_UP);
-    private static final BigDecimal STAMP_TAX_RATE = BigDecimal.valueOf(GameConstants.STAMP_TAX_RATE);
-    private static final BigDecimal ZERO_TAX = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    /** 包级可见：PendingOrderService 撮合成交时复用同一套费率口径，避免两处漂移。 */
+    static final BigDecimal STAMP_TAX_RATE = BigDecimal.valueOf(GameConstants.STAMP_TAX_RATE);
+    static final BigDecimal ZERO_TAX = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
     private final QuoteBoardRegistry quoteBoardRegistry;
     private final SysUserMapper sysUserMapper;
@@ -265,12 +266,12 @@ public class TradeService {
     }
 
     /** 持仓成本精度与成交价一致：ETF 三位、股票两位。 */
-    private static int costScale(long stockId) {
+    static int costScale(long stockId) {
         return StockDefs.isEtf(stockId) ? 3 : 2;
     }
 
-    /** 佣金：成交金额 × 万 3，单笔最低 5 元（双边）。 */
-    private BigDecimal commissionOf(BigDecimal amount) {
+    /** 佣金：成交金额 × 万 3，单笔最低 5 元（双边）。包级可见：挂单撮合复用。 */
+    static BigDecimal commissionOf(BigDecimal amount) {
         BigDecimal commission = amount.multiply(COMMISSION_RATE).setScale(2, RoundingMode.HALF_UP);
         return commission.max(COMMISSION_MIN);
     }

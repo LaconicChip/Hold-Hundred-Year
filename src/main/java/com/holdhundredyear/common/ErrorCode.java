@@ -30,7 +30,11 @@ public enum ErrorCode {
     GAME_NOT_FINISHED(1019, "本局尚未结束"),
     SHARK_EXCEED(1020, "高利贷额度不足，已超过可借上限"),
     /** 打新申购日已过（2026-10-25）：旧通知重开申购窗时给一句人话，而不是笼统的"请求参数错误"。 */
-    IPO_EXPIRED(1021, "这只新股的申购日已过，今天不能再申购");
+    IPO_EXPIRED(1021, "这只新股的申购日已过，今天不能再申购"),
+    /** 限价挂单（2026-12-05）：撤单时单子已成交/已作废，或压根不是这份存档的。 */
+    ORDER_NOT_FOUND(1022, "挂单不存在或已成交"),
+    ORDER_PRICE_INVALID(1023, "限价必须是正数"),
+    ORDER_PRICE_OUT_OF_RANGE(1024, "限价超出今日涨跌停范围");
 
     private final int code;
     private final String msg;

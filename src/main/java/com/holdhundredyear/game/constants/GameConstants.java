@@ -262,6 +262,17 @@ public final class GameConstants {
 
     /** 熔断阈值：指数日内自昨收跌幅（spec §3/§4.4）。 */
     public static final double CIRCUIT_BREAKER_DROP = 0.07;
+    /**
+     * 熔断日提前收工的跳数区间（spec 附录 A.1 纪元 5「提前收工」）。
+     * <p>现实依据：2016-01-04 开盘 12 分钟触发熔断、全天只交易 13 分钟；2016-01-07 开盘
+     * 2 分钟就二次熔断。游戏里按 13~30 跳（上午 45 跳的一半左右）固定收工。
+     * <p><b>为什么不能只靠 {@link #CIRCUIT_BREAKER_DROP}</b>：熔断日开盘补强的跳空是
+     * −6%~−8%，掷到 −6% 那一档时指数全天都可能到不了 −7%，熔断日于是悄悄跑满 90 跳、
+     * 与普通日子毫无区别——玩家感知不到"熔断"。固定跳数保证名场面一定发生，−7% 判定
+     * 保留为"更早触发"的那条路（两条先到先停）。
+     */
+    public static final int CIRCUIT_BREAKER_MIN_TICKS = 13;
+    public static final int CIRCUIT_BREAKER_MAX_TICKS = 30;
     /** 指数基期值：无前日快照时日收益评价的指数基准（spec §3 结算⑥）。 */
     public static final double INITIAL_INDEX = 1000.0;
 

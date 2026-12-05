@@ -83,15 +83,75 @@
       <div v-if="activeReason" class="reason">{{ activeReason }}</div>
       <div v-if="notWholeLot" class="lot-warn">委托数量须为 100 的整数倍</div>
     </div>
+
+    <!-- 限价挂单（2026-12-05）：当日有效，收盘未成交自动作废 -->
+    <div class="order-ticket">
+      <div class="order-head">
+        <span class="order-title">
+          <SvgIcon name="note" class="trade-ic" />限价挂单
+        </span>
+        <span class="order-hint">当日有效 · 触价即成交</span>
+      </div>
+
+      <div class="order-row">
+        <label class="order-label">限价</label>
+        <el-input-number
+          v-model="limitPrice"
+          :min="0"
+          :step="digits === 3 ? 0.001 : 0.01"
+          :precision="digits"
+          :controls="false"
+          size="large"
+          class="order-input"
+          placeholder="限价"
+        />
+      </div>
+      <div class="order-row">
+        <label class="order-label">数量</label>
+        <el-input-number
+          v-model="orderQty"
+          :min="0"
+          :step="100"
+          :controls="false"
+          size="large"
+          class="order-input"
+          placeholder="股数"
+        />
+      </div>
+
+      <div v-if="orderReason" class="reason">{{ orderReason }}</div>
+      <button class="btn order-btn" :class="side" :disabled="orderDisabled" @click="submitOrder">
+        {{ side === 'buy' ? '挂买单' : '挂卖单' }}
+      </button>
+    </div>
+
+    <!-- 当日挂单：全部股票，可撤单 -->
+    <div v-if="orders.length" class="order-list">
+      <div class="order-list-head">当日挂单 {{ orders.length }} 笔</div>
+      <div v-for="o in orders" :key="o.id" class="order-item">
+        <div class="order-main">
+          <span class="order-side" :class="o.side === 'BUY' ? 'buy' : 'sell'">
+            {{ o.side === 'BUY' ? '买' : '卖' }}
+          </span>
+          <span class="order-name">{{ o.stockName }}</span>
+          <span class="num order-price">¥{{ fmtPrice(o.limitPrice, digits) }}</span>
+        </div>
+        <div class="order-sub">
+          <span class="num">{{ o.filledShares }}/{{ o.shares }} 股</span>
+          <button class="order-cancel" :disabled="orderBusy" @click="onCancel(o)">撤单</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElInputNumber } from 'element-plus/es/components/input-number/index.mjs'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import 'element-plus/es/components/input-number/style/css'
 import { buy, sell } from '@/api/trade'
+import { placeOrder, cancelOrder, fetchOrders } from '@/api/orders'
 import SvgIcon from './SvgIcon.vue'
 import { priceCls, fmtMoney, fmtPrice, priceDigits } from '@/utils/format'
 import { useQuotesStore } from '@/stores/quotes'
@@ -226,6 +286,80 @@ async function submit(side) {
     loading.value = false
   }
 }
+
+// ---------------- 限价挂单（2026-12-05） ----------------
+
+const limitPrice = ref(0)
+const orderQty = ref(0)
+const orderBusy = ref(false)
+const orders = ref([])
+
+const validOrderQty = computed(() => orderQty.value > 0 && orderQty.value % 100 === 0)
+
+// 挂单禁用原因（按优先级逐条；服务端还会再校验一遍，这里只是别让玩家白点）
+const orderReason = computed(() => {
+  if (closedReason.value) return closedReason.value
+  if (!(limitPrice.value > 0)) return '先填限价'
+  if (!validOrderQty.value) return '委托数量须为 100 的整数倍'
+  if (props.limitUp > 0 && limitPrice.value > props.limitUp + 1e-9) return '限价高于今日涨停价'
+  if (props.limitDown > 0 && limitPrice.value < props.limitDown - 1e-9) return '限价低于今日跌停价'
+  return ''
+})
+const orderDisabled = computed(() => !!orderReason.value || orderBusy.value)
+
+async function submitOrder() {
+  if (orderDisabled.value) return
+  orderBusy.value = true
+  try {
+    const dto = await placeOrder(props.stockId, side.value === 'buy' ? 'BUY' : 'SELL',
+      limitPrice.value, orderQty.value)
+    ElMessage.success(`已挂单：${dto.stockName} ${dto.side === 'BUY' ? '买' : '卖'} ${dto.shares} 股 @ ¥${dto.limitPrice}`)
+    orderQty.value = 0
+    await loadOrders()
+    emit('traded')
+  } catch (err) {
+    ElMessage.error({ message: err && err.message ? err.message : '挂单失败', grouping: true })
+  } finally {
+    orderBusy.value = false
+  }
+}
+
+async function onCancel(order) {
+  if (orderBusy.value) return
+  orderBusy.value = true
+  try {
+    await cancelOrder(order.id)
+    ElMessage.success('已撤单，冻结已退回')
+    await loadOrders()
+    emit('traded')
+  } catch (err) {
+    ElMessage.error({ message: err && err.message ? err.message : '撤单失败', grouping: true })
+    await loadOrders()
+  } finally {
+    orderBusy.value = false
+  }
+}
+
+async function loadOrders() {
+  try {
+    orders.value = await fetchOrders()
+  } catch {
+    orders.value = [] // 拉不到就当没有，不打断下单台
+  }
+}
+
+// 挂单成交只走消息推送、面板本身收不到事件，所以开盘期间定时拉一次；
+// 休市时挂单已全部作废，没有轮询必要。
+let orderTimer = null
+onMounted(() => {
+  loadOrders()
+  orderTimer = setInterval(() => {
+    if (props.isOpen) loadOrders()
+  }, 5000)
+})
+onUnmounted(() => {
+  if (orderTimer) clearInterval(orderTimer)
+})
 </script>
 
 <style scoped>
@@ -374,6 +508,110 @@ async function submit(side) {
   font-weight: 700;
   text-align: center;
 }
+
+/* ---------- 限价挂单 ---------- */
+.order-ticket {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--dash);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.order-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.order-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-base);
+  font-weight: 800;
+}
+.order-hint {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.order-row {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.order-label {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.order-input { width: 100%; }
+.order-btn {
+  width: 100%;
+  justify-content: center;
+  color: var(--on-brand);
+  font-size: var(--fs-md);
+  padding: 8px 18px;
+}
+.order-btn.buy { background: var(--up); }
+.order-btn.sell { background: var(--down); }
+.order-btn:disabled { color: var(--ink); }
+
+.order-list {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--dash);
+}
+.order-list-head {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+.order-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.order-item:last-child { border-bottom: 0; }
+.order-main,
+.order-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.order-side {
+  font-weight: 800;
+  font-size: var(--fs-xs);
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  color: var(--on-brand);
+}
+.order-side.buy { background: var(--up); }
+.order-side.sell { background: var(--down); }
+.order-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.order-price { font-weight: 700; }
+.order-cancel {
+  border: var(--border-thin);
+  background: var(--card);
+  color: var(--ink-2);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  cursor: pointer;
+  font-family: var(--font-body);
+}
+.order-cancel:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.order-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (max-width: 760px) {
   .trade-head { gap: var(--sp-1); }
