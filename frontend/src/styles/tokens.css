@@ -34,19 +34,21 @@
   --player-row: #ffedb0;   /* 排行榜玩家行高亮 */
 
   /* 语义色：红涨绿跌（A 股习惯，不可倒置） */
-  --up: #ef3b3b;
-  --down: #12a150;
-  --up-soft: #ffd9d4;      /* 涨·浅底 */
-  --down-soft: #d6f0df;    /* 跌·浅底 */
-  --up-flash: rgba(239, 59, 59, 0.35);
-  --down-flash: rgba(18, 161, 80, 0.35);
+  /* 涨跌色（2026-12-05 调暗）：原来的 #ef3b3b / #ff2436 偏荧光，在大面积白纸底上刺眼，
+     换成同花顺那一系的沉稳金融红（#E04A3F / #D4382F）。红涨绿跌不变。 */
+  --up: #e04a3f;
+  --down: #14a05a;
+  --up-soft: #fbe3df;      /* 涨·浅底 */
+  --down-soft: #dcf1e4;    /* 跌·浅底 */
+  --up-flash: rgba(224, 74, 63, 0.3);
+  --down-flash: rgba(20, 160, 90, 0.3);
 
   /* 品牌与强调 */
-  --brand: #ff2436;
-  --brand-soft: #ffe0de;
-  --orange: #ff652b;
-  --yellow: #ffc53d;
-  --yellow-soft: #fff3c4;
+  --brand: #d4382f;
+  --brand-soft: #fbe3df;
+  --orange: #e07a3c;
+  --yellow: #e8b339;
+  --yellow-soft: #fdf1cf;
   --seal: #d93025;
   --blue: #3a7bd5;
   --blue-soft: #dbe8ff;
