@@ -9,6 +9,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -37,7 +38,26 @@ class DanmuTextsTest {
             DanmuTexts.FLAT,
             DanmuTexts.CHATTER,
             DanmuTexts.EVENT_GOOD,
-            DanmuTexts.EVENT_BAD);
+            DanmuTexts.EVENT_BAD,
+            // 2026-12-05 情绪 / 场景 / 时段池
+            DanmuTexts.EMO_PANIC,
+            DanmuTexts.EMO_GREED,
+            DanmuTexts.EMO_ANGER,
+            DanmuTexts.EMO_IRONY,
+            DanmuTexts.EMO_CALL,
+            DanmuTexts.EMO_EXTERNAL,
+            DanmuTexts.SCENE_STREAK,
+            DanmuTexts.SCENE_BLOWUP,
+            DanmuTexts.SCENE_IPO,
+            DanmuTexts.SCENE_NPC_FOLLOW,
+            DanmuTexts.SCENE_NPC_REVERSE,
+            DanmuTexts.SCENE_SCRIPT,
+            DanmuTexts.TIME_OPEN,
+            DanmuTexts.TIME_MID,
+            DanmuTexts.TIME_CLOSE);
+
+    /** 纪元基调池（1~11）：不进 totalCount（那是全局类别池的口径），但同样要过无 emoji/零重复。 */
+    private static final List<List<String>> ERA_CATEGORIES = List.copyOf(DanmuTexts.ERA_TONE.values());
 
     @Test
     void totalCountIsAtLeastOneHundredFifty() {
@@ -57,7 +77,7 @@ class DanmuTextsTest {
 
     @Test
     void everyDanmuTextIsNonBlank() {
-        for (String text : allTexts()) {
+        for (String text : allTextsIncludingEras()) {
             assertFalse(text.isBlank(), "blank danmu text found");
             assertFalse(text.trim().isEmpty(), "whitespace-only danmu text found");
         }
@@ -65,7 +85,7 @@ class DanmuTextsTest {
 
     @Test
     void noDanmuTextContainsEmoji() {
-        for (String text : allTexts()) {
+        for (String text : allTextsIncludingEras()) {
             assertFalse(hasEmoji(text), "emoji found in danmu: [" + text + "]");
         }
     }
@@ -73,19 +93,38 @@ class DanmuTextsTest {
     @Test
     void dedupedAcrossCategoriesStaysAboveThreshold() {
         Set<String> seen = new HashSet<>();
-        for (String text : allTexts()) {
+        for (String text : allTextsIncludingEras()) {
             seen.add(text);
         }
         assertTrue(seen.size() >= 120,
                 "deduped danmu pool must stay >= 120, got " + seen.size());
     }
 
-    /** 全部类别文案展平。 */
+    /** 11 个纪元各有一池基调文案（2026-12-05，spec 附录 A.1 的「弹幕基调」列）。 */
+    @Test
+    void everyEraHasItsOwnTonePool() {
+        for (int era = 1; era <= 11; era++) {
+            List<String> pool = DanmuTexts.ERA_TONE.get(era);
+            assertNotNull(pool, "era " + era + " must have a tone pool");
+            assertTrue(pool.size() >= 8,
+                    "era " + era + " tone pool must hold at least 8 lines, got " + pool.size());
+        }
+        assertEquals(11, DanmuTexts.ERA_TONE.size(), "exactly 11 eras must have tone pools");
+    }
+
+    /** 全部类别文案展平（全局类别池，不含纪元基调——那是 totalCount 的口径）。 */
     private static List<String> allTexts() {
         List<String> texts = new ArrayList<>();
         for (List<String> category : ALL_CATEGORIES) {
             texts.addAll(category);
         }
+        return texts;
+    }
+
+    /** 全局类别池 + 纪元基调池：非空 / 无 emoji / 去重这些"每一条文案都要过"的校验用这个。 */
+    private static List<String> allTextsIncludingEras() {
+        List<String> texts = allTexts();
+        texts.addAll(ERA_CATEGORIES.stream().flatMap(List::stream).toList());
         return texts;
     }
 

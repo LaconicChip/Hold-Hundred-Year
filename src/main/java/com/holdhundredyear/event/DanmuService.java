@@ -63,16 +63,34 @@ public class DanmuService {
     /** 跟读文案里引用事件标题的最大字数：再长就不是弹幕，是转载。 */
     static final int EVENT_TITLE_MAX = 14;
 
+    // ---------------- 2026-12-05 情绪/纪元/时段混抽权重（spec 附录 A.4） ----------------
+
+    /** 情绪池命中概率：情绪极端时四成闲聊直接走情绪池。 */
+    static final double MOOD_MIX = 0.4;
+    /** 纪元基调命中概率：让"这个纪元大家都在聊什么"渗进每只票的股吧。 */
+    static final double ERA_MIX = 0.18;
+    /** 时段命中概率：早盘说早安、尾盘说复盘。 */
+    static final double TIME_MIX = 0.12;
+    /** 几连板才算"旺旺队"（第 1 板只是涨停，2 板起才有人喊连板）。 */
+    static final int STREAK_MIN = 2;
+    /** 早盘时段上界（tick < 15）。 */
+    static final int TIME_OPEN_TICKS = 15;
+    /** 尾盘时段下界（tick ≥ 75）。 */
+    static final int TIME_CLOSE_TICKS = 75;
+
     private final ObjectProvider<PushService> pushProvider;
     private final DanmuThrottle throttle;
     private final DanmuHistory history;
+    private final DanmuMood mood;
 
     public DanmuService(ObjectProvider<PushService> pushProvider,
                         DanmuThrottle throttle,
-                        DanmuHistory history) {
+                        DanmuHistory history,
+                        DanmuMood mood) {
         this.pushProvider = pushProvider;
         this.throttle = throttle;
         this.history = history;
+        this.mood = mood;
     }
 
     /** 冷却判定（委托 {@link DanmuThrottle}）：单测直接打这个口子验收节流规则。 */
@@ -207,10 +225,13 @@ public class DanmuService {
             // 每只票一条自己的随机流：24 只票共用一条流会让"谁在说话"绑在同一拍上，
             // 看上去是全场一起刷屏；分开之后各说各的，节奏才像真的。
             Random rng = WorldRandom.of(userId, "danmu" + tick + "." + stockId);
+            // 情绪状态机先走一步：不管这一跳说不说话，情绪都要按行情累积（否则"隔几跳才说"
+            // 的票情绪永远停在 0，说话时抽到的还是万金油闲聊）
+            mood.update(userId, stockId, q.dayChangePct());
             if (!throttle.dueForSpeech(userId, stockId, tick, chatterProbability(q), rng)) {
                 continue;
             }
-            DanmuLine line = pickLineFor(q, rng);
+            DanmuLine line = pickLineFor(userId, q, board, rng, mood.of(userId, stockId));
             if (!throttle.allow(userId, tick, line)) {
                 continue;
             }
@@ -294,6 +315,29 @@ public class DanmuService {
      * 我是不是该割了），否则每只票的股吧除了涨跌播报就没别的了。
      */
     static DanmuLine pickLineFor(Quote q, Random rng) {
+        return pickLineFor(0L, q, null, rng, 0.0);
+    }
+
+    /**
+     * 带情绪/纪元/时段的个股级弹幕（2026-12-05，spec 附录 A.4）。
+     *
+     * <p>闲聊不再是"万金油一池"，按下面的顺序逐层加权（每次掷骰都消费一个 double，
+     * 保证同 seed 的序列与池子内容无关）：
+     * <ol>
+     *   <li>连板（limitUpStreak ≥ 2）且不在封板态 → 旺旺队；</li>
+     *   <li>情绪极端（{@link DanmuMood}）→ 恐慌/愤怒/贪婪/喊单，概率 {@link #MOOD_MIX}；</li>
+     *   <li>平静 → 自嘲/归因外盘；</li>
+     *   <li>纪元基调（当前纪元）概率 {@link #ERA_MIX}；</li>
+     *   <li>时段（早盘/盘中/尾盘）概率 {@link #TIME_MIX}；</li>
+     *   <li>兜底：原来的 380 条闲聊。</li>
+     * </ol>
+     *
+     * <p>静态 + 情绪值当参数：这样纯函数单测不必装配 Spring，同 seed 同结果也更好证。
+     *
+     * @param board     可为空（纯函数单测路径），为空时跳过纪元与时段
+     * @param moodValue 该票当前情绪值（{@link DanmuMood#of}）
+     */
+    static DanmuLine pickLineFor(long userId, Quote q, QuoteBoard board, Random rng, double moodValue) {
         double chg = q.dayChangePct();
         double abs = Math.abs(chg);
         // 票在动的时候也常有闲话：先掷一次决定"说涨跌"还是"说闲话"（横盘的票不必掷，直接说闲话）
@@ -315,7 +359,101 @@ public class DanmuService {
                     ? new DanmuLine("急拉", pickStockFlavor(q, DanmuTexts.RALLY_MINOR, rng), q.getStockId())
                     : new DanmuLine("跳水", pickStockFlavor(q, DanmuTexts.DIVE_MINOR, rng), q.getStockId());
         }
-        return new DanmuLine("闲聊", pickStockFlavor(q, DanmuTexts.CHATTER, rng), q.getStockId());
+        return new DanmuLine("闲聊", pickChatter(q, board, rng, moodValue), q.getStockId());
+    }
+
+    /** 闲聊混抽：连板 → 情绪 → 纪元 → 时段 → 兜底闲聊池。 */
+    private static String pickChatter(Quote q, QuoteBoard board, Random rng, double moodValue) {
+        // 连板但此刻没封板（开板了）：旺旺队还在讨论
+        if (q.getLimitUpStreak() >= STREAK_MIN && q.getSealed() == SealState.NONE) {
+            return pickStockFlavor(q, DanmuTexts.SCENE_STREAK, rng);
+        }
+        String moodPool = moodPoolOf(moodValue, rng);
+        double roll = rng.nextDouble();
+        if (moodPool != null && roll < MOOD_MIX) {
+            return pickStockFlavor(q, DanmuTexts.emotionPool(moodPool), rng);
+        }
+        if (board != null && board.getCurrentEra() != null && roll < MOOD_MIX + ERA_MIX) {
+            return pickStockFlavor(q, DanmuTexts.eraTonePool(board.getCurrentEra().eraIndex()), rng);
+        }
+        if (board != null && roll < MOOD_MIX + ERA_MIX + TIME_MIX) {
+            return pickStockFlavor(q, timePool(board.getTickIndex()), rng);
+        }
+        return pickStockFlavor(q, DanmuTexts.CHATTER, rng);
+    }
+
+    /**
+     * 情绪值 → 情绪池名（null = 回退普通闲聊）。
+     *
+     * <p>用弹幕自己的 rng 在同侧两个池之间二选一：恐慌侧是「恐慌/愤怒」，贪婪侧是
+     * 「贪婪/喊单」，平静是「自嘲/归因外盘」。这样同一只票连跌时不会每条都是"别跌了"，
+     * 也会有人骂主力、有人自嘲。
+     */
+    static String moodPoolOf(double moodValue, Random rng) {
+        if (moodValue <= DanmuMood.PANIC_AT) {
+            return rng.nextBoolean() ? "EMO_PANIC" : "EMO_ANGER";
+        }
+        if (moodValue >= DanmuMood.GREED_AT) {
+            return rng.nextBoolean() ? "EMO_GREED" : "EMO_CALL";
+        }
+        if (Math.abs(moodValue) <= DanmuMood.CALM_AT) {
+            return rng.nextBoolean() ? "EMO_IRONY" : "EMO_EXTERNAL";
+        }
+        return null;
+    }
+
+    /** 时段池：早盘（tick < 15）/ 盘中（15~74）/ 尾盘（≥ 75）。 */
+    static List<String> timePool(int tick) {
+        if (tick < TIME_OPEN_TICKS) {
+            return DanmuTexts.TIME_OPEN;
+        }
+        return tick < TIME_CLOSE_TICKS ? DanmuTexts.TIME_MID : DanmuTexts.TIME_CLOSE;
+    }
+
+    /**
+     * 场景弹幕（2026-12-05，spec 附录 A.4 的「与机制联动」）：由其他服务主动调用，
+     * 不是随机流碰巧聊到——"隔壁老王喊单了"必须紧跟着老王那条喊单出现，晚两跳就假了。
+     *
+     * <p>随机流按 userId 派生（与 {@link #maybePush} 同口径，调用方不必再去查 world_seed）；
+     * 盐 {@code scenedanmu} 与主 tick 的 {@code danmu} 流、事件的 {@code evdanmu} 流都不撞，
+     * 行情与弹幕的确定性互不影响。仍走 {@link #allow} 的按票冷却。
+     *
+     * @param stockId 焦点股（0 = 不点名的大盘闲聊）
+     * @param scene   SCENE_STREAK / SCENE_BLOWUP / SCENE_IPO / SCENE_NPC_FOLLOW /
+     *                SCENE_NPC_REVERSE / SCENE_SCRIPT
+     * @param chance  本次触发开口的概率（0~1），由调用方按场景轻重给
+     */
+    public void pushScene(long userId, long stockId, String scene, double chance, int tick, int day) {
+        PushService push = pushProvider.getIfAvailable();
+        if (push == null || scene == null) {
+            return;
+        }
+        List<String> pool = DanmuTexts.scenePool(scene);
+        if (pool == null) {
+            return;
+        }
+        Random rng = WorldRandom.of(userId, "scenedanmu" + day + "." + tick + "." + scene + "." + stockId);
+        if (rng.nextDouble() >= chance) {
+            return;
+        }
+        DanmuLine line = new DanmuLine(sceneCategory(scene), pick(pool, rng), stockId);
+        if (!throttle.allow(userId, tick, line)) {
+            return;
+        }
+        long seq = history.remember(userId, line, tick);
+        push.pushDanmu(userId, payload(line, seq, tick));
+    }
+
+    /** 场景池名 → 前端展示用的类别（中文短词，与现有类别风格一致）。 */
+    private static String sceneCategory(String scene) {
+        return switch (scene) {
+            case "SCENE_STREAK" -> "连板";
+            case "SCENE_BLOWUP" -> "天台";
+            case "SCENE_IPO" -> "打新";
+            case "SCENE_NPC_FOLLOW", "SCENE_NPC_REVERSE" -> "跟单";
+            case "SCENE_SCRIPT" -> "传闻";
+            default -> "闲聊";
+        };
     }
 
     /**

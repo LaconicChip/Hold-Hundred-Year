@@ -83,6 +83,12 @@ public class NpcService {
     private final UserDailySnapshotMapper userDailySnapshotMapper;
     private final SysUserMapper sysUserMapper;
     private final TradeRecordMapper tradeRecordMapper;
+    private final DanmuService danmuService;
+
+    /** NPC 喊单后股吧接话的概率：喊一次单，八成会有人在股吧里说点什么。 */
+    private static final double NPC_REACTION_P = 0.8;
+    /** 跟单 / 反向二选一的随机源（与行情确定性无关，只影响股吧里那句话）。 */
+    private static final java.util.Random NPC_SCENE = new java.util.Random();
 
     /** @玩家消息每日去重：userId → 已发消息的 gameDay。 */
     private final Map<Long, Set<Integer>> playerMsgDays = new ConcurrentHashMap<>();
@@ -90,11 +96,13 @@ public class NpcService {
     public NpcService(NotifyPublisher notifyPublisher,
                       UserDailySnapshotMapper userDailySnapshotMapper,
                       SysUserMapper sysUserMapper,
-                      TradeRecordMapper tradeRecordMapper) {
+                      TradeRecordMapper tradeRecordMapper,
+                      DanmuService danmuService) {
         this.notifyPublisher = notifyPublisher;
         this.userDailySnapshotMapper = userDailySnapshotMapper;
         this.sysUserMapper = sysUserMapper;
         this.tradeRecordMapper = tradeRecordMapper;
+        this.danmuService = danmuService;
     }
 
     /**
@@ -358,5 +366,11 @@ public class NpcService {
     /** NPC 角色线消息落库（source=NPC，字段惯例统一在 {@link NotifyPublisher}）。 */
     private void notify(long userId, int day, String title, String content, Long stockId) {
         notifyPublisher.npc(userId, day, title, content, stockId);
+        // 喊单联动（2026-12-05，spec 附录 A.4）：NPC 点评个股之后，股吧里立刻有人接话——
+        // 一半人跟单、一半人反着来（"张大妈又买了，我赶紧清仓"）。带个股的消息才算喊单。
+        if (stockId != null) {
+            String scene = NPC_SCENE.nextBoolean() ? "SCENE_NPC_FOLLOW" : "SCENE_NPC_REVERSE";
+            danmuService.pushScene(userId, stockId, scene, NPC_REACTION_P, 0, day);
+        }
     }
 }

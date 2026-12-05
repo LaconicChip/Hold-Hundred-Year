@@ -70,19 +70,25 @@ public class IpoService {
     private final SysUserMapper sysUserMapper;
     private final NotifyPublisher notifyPublisher;
     private final com.holdhundredyear.ws.PushService pushService;
+    private final com.holdhundredyear.event.DanmuService danmuService;
+
+    /** 中签后股吧里报喜的概率：中签是喜事，六成会有人晒。 */
+    private static final double IPO_WIN_REACTION_P = 0.6;
 
     public IpoService(UserScriptDayMapper userScriptDayMapper,
                       UserIpoRecordMapper userIpoRecordMapper,
                       UserGameStateMapper userGameStateMapper,
                       SysUserMapper sysUserMapper,
                       NotifyPublisher notifyPublisher,
-                      com.holdhundredyear.ws.PushService pushService) {
+                      com.holdhundredyear.ws.PushService pushService,
+                      com.holdhundredyear.event.DanmuService danmuService) {
         this.userScriptDayMapper = userScriptDayMapper;
         this.userIpoRecordMapper = userIpoRecordMapper;
         this.userGameStateMapper = userGameStateMapper;
         this.sysUserMapper = sysUserMapper;
         this.notifyPublisher = notifyPublisher;
         this.pushService = pushService;
+        this.danmuService = danmuService;
     }
 
     /** 开盘整合点（由 MarketStateService.openDay 在 setCurrentEra 之后、状态落库前调用）：
@@ -228,6 +234,10 @@ public class IpoService {
                 userIpoRecordMapper.updateById(rec);
                 insertMessage(userId, "中签缴款",
                         "恭喜中签" + rec.getIpoName() + "，已按发行价扣款 1000 股。", newDay);
+                // 中签联动（2026-12-05，spec 附录 A.4）：股吧里立刻有人报喜/问质地。
+                // 新股还没上市、没有 stockId，所以走不点名的大盘闲聊（stockId=0）。
+                danmuService.pushScene(userId, 0L, "SCENE_IPO", IPO_WIN_REACTION_P,
+                        board.getTickIndex(), newDay);
             } else {
                 rec.setStatus(ABANDONED);
                 userIpoRecordMapper.updateById(rec);

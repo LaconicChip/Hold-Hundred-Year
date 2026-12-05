@@ -55,15 +55,21 @@ public class MainScriptService {
     private final MessageService messageService;
     private final GameEventMapper gameEventMapper;
     private final UserMessageMapper userMessageMapper;
+    private final DanmuService danmuService;
+
+    /** 剧本启动后股吧里传"主力在动"的概率：主力剧本本来就是传闻，八成会有人嚼舌根。 */
+    private static final double SCRIPT_RUMOR_P = 0.8;
 
     /** 每用户当前剧本状态（key=userId）。 */
     private final Map<Long, MainScriptState> scripts = new ConcurrentHashMap<>();
 
     public MainScriptService(MessageService messageService,
-                             GameEventMapper gameEventMapper, UserMessageMapper userMessageMapper) {
+                             GameEventMapper gameEventMapper, UserMessageMapper userMessageMapper,
+                             DanmuService danmuService) {
         this.messageService = messageService;
         this.gameEventMapper = gameEventMapper;
         this.userMessageMapper = userMessageMapper;
+        this.danmuService = danmuService;
     }
 
     /** 剧本类型（权重：洗盘 0.40 / 出货 0.35 / 天地板 0.15 / 尾盘偷袭 0.10）。 */
@@ -150,6 +156,10 @@ public class MainScriptService {
         scripts.put(userId, st);
         prepareOpeningNews(st, rng);
         writeOpening(userId, gs, st);
+        // 主力剧本联动（2026-12-05，spec 附录 A.4）：剧本一启动，股吧里立刻有人传"主力在动"。
+        // 必须跟剧本同跳说——晚两跳价格都走完了，再传就成马后炮了。
+        danmuService.pushScene(userId, stockId, "SCENE_SCRIPT", SCRIPT_RUMOR_P,
+                board.getTickIndex(), gs.getCurrentDay());
         if (kind == ScriptKind.SKY_EARTH) {
             // 真正的天地板/地天板：先顶到一端并解除旧封板，再在下一跳用 ±99% 砸/拉到另一端
             Quote quote = board.quote(stockId);

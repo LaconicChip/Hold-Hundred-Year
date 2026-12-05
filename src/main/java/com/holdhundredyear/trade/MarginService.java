@@ -2,6 +2,7 @@ package com.holdhundredyear.trade;
 
 import com.holdhundredyear.common.BizException;
 import com.holdhundredyear.common.ErrorCode;
+import com.holdhundredyear.event.DanmuService;
 import com.holdhundredyear.event.NotifyPublisher;
 import com.holdhundredyear.game.constants.EraDefs;
 import com.holdhundredyear.game.constants.GameConstants;
@@ -71,6 +72,8 @@ public class MarginService {
     private static final BigDecimal MARGIN_CALL = BigDecimal.valueOf(GameConstants.MARGIN_CALL_RATIO);
     private static final BigDecimal LIQUIDATION = BigDecimal.valueOf(GameConstants.LIQUIDATION_RATIO);
     private static final BigDecimal LIQUIDATION_TARGET = BigDecimal.valueOf(GameConstants.LIQUIDATION_TARGET);
+    /** 强平成交后股吧里"上天台"的概率：被强平是大事，八成会有人说一句。 */
+    private static final double BLOWUP_REACTION_P = 0.8;
 
     private static final String LOAN_TYPE_BORROW = "BORROW";
     private static final String LOAN_TYPE_REPAY = "REPAY";
@@ -84,6 +87,7 @@ public class MarginService {
     private final LoanRecordMapper loanRecordMapper;
     private final NotifyPublisher notifyPublisher;
     private final UserMessageMapper userMessageMapper;
+    private final DanmuService danmuService;
     private final TransactionTemplate transactionTemplate;
 
     public MarginService(QuoteBoardRegistry quoteBoardRegistry,
@@ -94,6 +98,7 @@ public class MarginService {
                          LoanRecordMapper loanRecordMapper,
                          NotifyPublisher notifyPublisher,
                          UserMessageMapper userMessageMapper,
+                         DanmuService danmuService,
                          PlatformTransactionManager transactionManager) {
         this.quoteBoardRegistry = quoteBoardRegistry;
         this.sysUserMapper = sysUserMapper;
@@ -103,6 +108,7 @@ public class MarginService {
         this.loanRecordMapper = loanRecordMapper;
         this.notifyPublisher = notifyPublisher;
         this.userMessageMapper = userMessageMapper;
+        this.danmuService = danmuService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -311,6 +317,12 @@ public class MarginService {
                     amount, commission, tax, day, TradeService.chartTickIndex(board));
             insertLoanRecord(userId, LOAN_TYPE_LIQUIDATE, repaid, user.getDebt(), day);
             sold = true;
+        }
+        // 强平联动（2026-12-05，spec 附录 A.4）：被强平的票当场就有人上天台。
+        // 只在真的卖出去了才说——一单没成交还刷"天台见"，那是假消息。
+        if (sold && !targets.isEmpty()) {
+            danmuService.pushScene(userId, targets.get(0).getStockId(), "SCENE_BLOWUP",
+                    BLOWUP_REACTION_P, board.getTickIndex(), day);
         }
         return sold;
     }
