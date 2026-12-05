@@ -18,7 +18,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 真实的股吧是每只票各自有人说话，各有各的节奏，所以冷却也要按票算。
  *
  * <p>排期不用"每跳掷骰"而用"下次发言跳号"：几何分布会成团（连着两三条），
- * 看上去就是一轮一轮的；指数间隔才像人。
+ * 看上去就是一轮一轮的。2026-12-05 起间隔用**均匀分布**（原为指数分布）并给首次排期
+ * 随机偏移——指数分布的短间隔让多条挤在同一跳、长间隔留空档，叠上 24 只票各自节奏，
+ * 玩家看到的就是"一波、安静、又一波"；均匀间隔 + 随机起步才是"一直在有人说话"。
  */
 @Component
 class DanmuThrottle {
@@ -83,11 +85,19 @@ class DanmuThrottle {
                 t.byCategory.clear();
                 t.lastTick = tick - MIN_GAP_TICKS;
             }
-            if (t.nextSpeechTick < 0 || tick >= t.nextSpeechTick) {
-                double mean = 1.0 / Math.max(0.05, p);
-                // 间隔服从指数分布：1 跳、2 跳、5 跳、9 跳都会出现（不是固定节奏）
-                int interval = (int) (-Math.log(1.0 - rng.nextDouble()) * mean);
-                t.nextSpeechTick = tick + Math.max(1, interval);
+            double mean = 1.0 / Math.max(0.05, p);
+            if (t.nextSpeechTick < 0) {
+                // 首次排期给一个随机偏移：否则 24 只票的 nextSpeechTick 都是 -1，
+                // 开盘第一跳会 24 条同时蹦出来——这就是玩家说的"一轮一轮"的源头。
+                t.nextSpeechTick = tick + (int) (rng.nextDouble() * mean);
+                return t.nextSpeechTick <= tick;
+            }
+            if (tick >= t.nextSpeechTick) {
+                // 间隔用均匀分布 [0.5·mean, 1.5·mean]，不用指数分布：
+                // 指数分布的短间隔会让多条挤在同一跳（成团）、长间隔又留出空档，
+                // 叠上 24 只票的各自节奏，看上去就是"一波来了、安静一阵、又一波"。
+                int interval = Math.max(1, (int) (mean * (0.5 + rng.nextDouble())));
+                t.nextSpeechTick = tick + interval;
                 return true;
             }
             return false;

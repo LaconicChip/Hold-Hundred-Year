@@ -255,6 +255,27 @@ async function onOpen(s) {
 async function onNew() {
   if (busy.value) return
   errText.value = ''
+  // 已有进行中的存档（未通关、未爆仓）时先问一句：新建不会覆盖旧档，但玩家可能是手滑，
+  // 而新档会把"继续游戏"的入口从旧档切走。已通关/已爆仓的存档不算进行中，不打扰。
+  const running = saves.value.filter((s) => !s.finished)
+  if (running.length > 0) {
+    const newest = running.reduce((a, b) => (a.day >= b.day ? a : b))
+    try {
+      await ElMessageBox.confirm(
+        `你还有 ${running.length} 份存档没打完，最新的一份是「${newest.name}」第 ${newest.day} 天。\n\n`
+        + '新建存档不会覆盖它，但「继续游戏」会指向新档——想回旧档得从下面的存档架里点进去。',
+        '要新建一份存档吗？',
+        {
+          confirmButtonText: '新建存档',
+          cancelButtonText: '算了',
+          type: 'warning',
+          customClass: 'new-save-confirm'
+        }
+      )
+    } catch {
+      return // 取消：什么都不做
+    }
+  }
   busy.value = true
   busyAction.value = 'new'
   try {

@@ -11,11 +11,15 @@ import java.util.Map;
  * <code>resources/content/era-narratives.txt</code>，读取入口是
  * {@link com.holdhundredyear.game.content.EraNarratives}。
  *
- * <p><b>2026-12-04 纪元重设计改名</b>：显示名按附录 A.1 换成真实历史口径
- * （券商起舞 / 杠杆疯牛 / 二次探底 / 漂亮50 / 宁组合 / AI抱团 / 盛夏崩盘 / 二次探底·政策底），
- * 枚举常量随之改名（分组名 @KEY 就是枚举名，era-narratives.txt 同步）。
+ * <p><b>2026-12-04 纪元重设计改名</b>：枚举常量按附录 A.1 换成真实历史口径
+ * （BROKER_DANCE / LEVERAGE_BULL / CRASH / SECOND_DIP / CIRCUIT_BREAKER / PRETTY_FIFTY /
+ * TRADE_WAR / NING_GROUP / AI_CLUSTER / SUMMER_CRASH / SECOND_DIP_POLICY_BOTTOM），
+ * 分组名 @KEY 就是枚举名，era-narratives.txt 同步。
  * {@code user_era.era_code} 落的是枚举名，老存档里还是旧名字，所以读库一律走
  * {@link #of(String)}（含旧名映射），不要直接 {@code valueOf}。
+ *
+ * <p><b>2026-12-05 试过把显示名改成意象名（春汛/大潮/退潮…），已回滚</b>——用户要的是
+ * 「像之前那样就挺好」，玄乎过头反而让玩家读不出这是什么行情。只改显示名、枚举常量一个没动。
  */
 @Getter
 public enum EraCode {

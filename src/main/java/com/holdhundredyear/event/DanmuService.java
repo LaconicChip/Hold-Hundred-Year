@@ -42,7 +42,14 @@ public class DanmuService {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
-    /** 每跳每只票"开口说话"的概率基准（冷门票）。 */
+    /**
+     * 每跳每只票"开口说话"的概率基准（冷门票）。
+     *
+     * <p>2026-12-05 试过提到 0.5，为了"一直有弹幕"——已回滚：真正让弹幕"一轮一轮"的是
+     * {@link DanmuThrottle} 的指数分布间隔（短间隔扎堆、长间隔空档），那个已经改成均匀分布 +
+     * 随机起步，平均频率并没有变。基准留在 0.38 是为了让热门票能拉开冷门 2 倍以上
+     * （{@code DanmuServiceTest.hotStocksGetMoreChatterThanColdOnes} 断言），热度差才是股吧的看点。
+     */
     static final double CHATTER_BASE_P = 0.38;
     /** 热门加成：涨跌幅越大说话的人越多（涨跌幅 8% 时拿满）。 */
     static final double CHATTER_HOT_GAIN = 0.45;
