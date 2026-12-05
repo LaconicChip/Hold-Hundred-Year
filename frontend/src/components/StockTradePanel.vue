@@ -7,8 +7,6 @@
       <span class="tt-cash">可用 <b class="num">{{ fmtMoney(availCash) }}</b></span>
     </div>
 
-    <div v-if="!isOpen" class="trade-banner">休市 · 限价单为隔夜委托</div>
-
     <div class="trade-ticket">
       <!-- 方向 + 价格类型，同一行 -->
       <div class="row-top">
@@ -61,6 +59,7 @@
         {{ submitLabel }}
       </button>
       <div v-if="activeReason" class="reason">{{ activeReason }}</div>
+      <div v-else-if="!isOpen" class="reason">休市 · 限价单为隔夜委托</div>
 
       <!-- 当前委托默认折叠，点一下才展开 -->
       <div class="orders-mini">
@@ -96,7 +95,7 @@ import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { buy, sell } from '@/api/trade'
 import { placeOrder, cancelOrder, fetchOrders } from '@/api/orders'
 import SvgIcon from './SvgIcon.vue'
-import { priceCls, fmtMoney, fmtPrice, priceDigits } from '@/utils/format'
+import { priceCls, fmtMoney, fmtPrice, fmtPct, priceDigits } from '@/utils/format'
 import { useQuotesStore } from '@/stores/quotes'
 import { useMarketStore } from '@/stores/market'
 
