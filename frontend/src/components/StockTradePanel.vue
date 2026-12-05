@@ -19,46 +19,48 @@
       </div>
     </div>
 
-    <!-- 委托价：− / 数字 / +，右侧叠两行涨跌停（涨停在上、跌停在下，参考证券软件） -->
-    <div v-if="mode === 'limit'" class="field">
-      <span class="field-lab">委托价</span>
-      <button class="step" @click="stepPrice(-1)">−</button>
-      <input v-model.number="limitPrice" class="field-input num" type="number"
-             :step="priceStep" :min="0" inputmode="decimal" />
-      <button class="step" @click="stepPrice(1)">+</button>
+    <!-- 左右两栏（参照东方财富）：左边操作，右边数据，互不抢宽度 -->
+    <div class="trade-body">
+      <div class="trade-left">
+        <div v-if="mode === 'limit'" class="field">
+          <span class="field-lab">委托价</span>
+          <button class="step" @click="stepPrice(-1)">−</button>
+          <input v-model.number="limitPrice" class="field-input num" type="number"
+                 :step="priceStep" :min="0" inputmode="decimal" />
+          <button class="step" @click="stepPrice(1)">+</button>
+        </div>
+
+        <div class="field">
+          <span class="field-lab">数量</span>
+          <button class="step" @click="stepQty(-1)">−</button>
+          <input v-model.number="qty" class="field-input num" type="number"
+                 step="100" min="0" inputmode="numeric" placeholder="股数" />
+          <button class="step" @click="stepQty(1)">+</button>
+        </div>
+
+        <div class="quick-row">
+          <button class="quick" @click="setFraction(0.25)">1/4仓</button>
+          <button class="quick" @click="setFraction(1/3)">1/3仓</button>
+          <button class="quick" @click="setFraction(0.5)">1/2仓</button>
+          <button class="quick" @click="setFraction(1)">全仓</button>
+        </div>
+
+        <button class="btn trade-btn" :class="side" :disabled="activeDisabled" @click="submit">
+          {{ submitLabel }}
+        </button>
+      </div>
+
+      <!-- 右栏数据：涨跌停（限价时才有意义）/ 可买可卖 / 可用资金 / 冻结或预计 -->
+      <div class="trade-right">
+        <span class="lim up">{{ limitLabel }}涨停 <b class="num">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b></span>
+        <span class="lim down">{{ limitLabel }}跌停 <b class="num">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b></span>
+        <span class="lim">{{ side === 'buy' ? '可买' : '可卖' }} <b class="num">{{ side === 'buy' ? maxBuy : maxSell }}</b> 股</span>
+        <span class="lim">可用 <b class="num">{{ fmtMoney(availCash) }}</b></span>
+        <span class="lim">{{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}
+          <b class="num">{{ fmtMoney(activeTotal) }}</b></span>
+      </div>
     </div>
 
-    <div class="field">
-      <span class="field-lab">数量</span>
-      <button class="step" @click="stepQty(-1)">−</button>
-      <input v-model.number="qty" class="field-input num" type="number"
-             step="100" min="0" inputmode="numeric" placeholder="股数" />
-      <button class="step" @click="stepQty(1)">+</button>
-    </div>
-
-    <div class="quick-row">
-      <button class="quick" @click="setFraction(0.25)">1/4仓</button>
-      <button class="quick" @click="setFraction(1/3)">1/3仓</button>
-      <button class="quick" @click="setFraction(0.5)">1/2仓</button>
-      <button class="quick" @click="setFraction(1)">全仓</button>
-    </div>
-
-    <!-- 信息条：涨跌停（限价时）+ 可买/合计，独立一行，不跟输入框抢宽度 -->
-    <div class="info-line">
-      <template v-if="mode === 'limit'">
-        <span class="lim up">{{ limitLabel }}涨停 {{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</span>
-        <span class="lim down">{{ limitLabel }}跌停 {{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</span>
-      </template>
-      <span class="lim info-right">
-        {{ side === 'buy' ? '可买' : '可卖' }} {{ side === 'buy' ? maxBuy : maxSell }} 股 ·
-        {{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}
-        <b class="num">{{ fmtMoney(activeTotal) }}</b>
-      </span>
-    </div>
-
-    <button class="btn trade-btn" :class="side" :disabled="activeDisabled" @click="submit">
-      {{ submitLabel }}
-    </button>
     <div v-if="activeReason" class="reason">{{ activeReason }}</div>
     <div v-else-if="phaseNote" class="reason">{{ phaseNote }}</div>
 
@@ -343,6 +345,21 @@ onUnmounted(() => {
   font-family: var(--font-body);
 }
 .trade-ticket { display: flex; flex-direction: column; gap: 4px; }
+.trade-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: var(--sp-2);
+  align-items: start;
+}
+.trade-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.trade-right {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10px;
+  line-height: 1.35;
+  min-width: 0;
+}
 .row-top { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 2px; }
 .side-tabs {
   flex: 1;
@@ -419,19 +436,10 @@ onUnmounted(() => {
 }
 .field-input::-webkit-inner-spin-button,
 .field-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-/* 信息条：一行装下涨跌停与可买/合计 */
-.info-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-  font-size: 10px;
-  line-height: 1.3;
-  flex-wrap: wrap;
-}
+/* 右栏每行数据 */
 .lim { color: var(--ink-2); white-space: nowrap; }
 .lim.up { color: var(--up); }
 .lim.down { color: var(--down); }
-.lim.info-right { margin-left: auto; color: var(--ink-2); }
 .lim b { color: var(--ink); }
 
 .quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }

@@ -82,14 +82,17 @@ public class Quote {
      * <p>收盘后挂的单要到明天才撮合，而明天的 prevClose 就是今天的收盘价——今天的涨跌停
      * 已经失效了。真实券商的夜市委托按下一交易日涨跌停校验，这里同理。
      * 盘中挂单仍用 {@link #limitUpPrice()}（今天的板）。
+     *
+     * <p>未开盘（current 还没有值）时用 prevClose 兜底，否则算出来是 0，
+     * 前端只能显示「—」——玩家连明日的板都看不到，挂隔夜单没有参照。
      */
     public double nextLimitUpPrice() {
-        return limitPrice(current, effectiveLimitPct(), true);
+        return limitPrice(current > 0 ? current : prevClose, effectiveLimitPct(), true);
     }
 
-    /** <b>隔夜委托用</b>的预测明日跌停价：今收 × (1 − pct)。 */
+    /** <b>隔夜委托用</b>的预测明日跌停价：今收 × (1 − pct)；未开盘时用 prevClose 兜底。 */
     public double nextLimitDownPrice() {
-        return limitPrice(current, effectiveLimitPct(), false);
+        return limitPrice(current > 0 ? current : prevClose, effectiveLimitPct(), false);
     }
 
     /**
