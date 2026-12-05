@@ -54,7 +54,14 @@
     </aside>
 
     <main class="main">
-      <router-view />
+      <!-- 路由转场（2026-12-05，spec 附录 A.7）：只包 router-view 这层，不包 .shell——
+           包 .shell 会让侧栏的 sticky 与三个浮层的 fixed 一起失效。
+           :key="route.path" 让个股页之间（/stock/1 → /stock/2）也走转场。 -->
+      <router-view v-slot="{ Component, route }">
+        <Transition name="page" mode="out-in">
+          <component :is="Component" :key="route.path" />
+        </Transition>
+      </router-view>
     <!-- 全站"当面提醒"层（spec §12.1 消息分级）：ALERT 模态窗在最上层（阻塞 + 暂停行情），
          头条大弹幕与右下角浮层都不阻塞操作 -->
     <HeadlineDanmu />
@@ -372,6 +379,28 @@ onUnmounted(() => {
 .main {
   flex: 1;
   min-width: 0;
+}
+
+/* ---------- 路由转场（2026-12-05，spec 附录 A.7） ----------
+   只动 opacity 与 transform（合成器线程，不触发重排）；缓动单调无回弹。
+   进场 320ms 快起慢停，退场 160ms 慢起快走——退场必须比进场快，否则新页面会等旧页面。 */
+.page-enter-active {
+  transition: opacity var(--dur-4) var(--ease-out), transform var(--dur-4) var(--ease-out);
+}
+.page-leave-active {
+  transition: opacity var(--dur-2) var(--ease-exit);
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.page-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active { transition: none; }
+  .page-enter-from { opacity: 1; transform: none; }
 }
 
 /* ---------- 折叠开关 ---------- */

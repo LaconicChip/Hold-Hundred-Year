@@ -27,7 +27,9 @@
         </span>
         <span class="history-note">跨全部存档 · 相对百年指数</span>
       </div>
-      <div v-if="historyLoading" class="history-empty">加载中…</div>
+      <div v-if="historyLoading" class="history-empty">
+        <UiSkeleton variant="text" width="12em" />
+      </div>
       <div v-else-if="!history" class="history-empty">
         还没有哪份存档打过一天——收盘结算后这里才有数
       </div>
@@ -65,7 +67,9 @@
     <section class="wood-card">
       <div class="plaque">百年证券营业部 · 英雄榜</div>
 
-      <div v-if="loading" class="lb-empty">加载中…</div>
+      <div v-if="loading" class="lb-empty">
+        <UiSkeleton variant="text" width="10em" />
+      </div>
       <div v-else-if="rows.length === 0" class="empty lb-empty">
         <SvgIcon name="bear" class="lb-mascot" />
         <span class="empty-title">尚无排行数据</span>
@@ -125,6 +129,7 @@ import NpcAvatar from '@/components/NpcAvatar.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { resolveNpcCode } from '@/constants/messageMeta'
 import { fmtPct, fmtMoneyDash as fmtMoney } from '@/utils/format'
+import UiSkeleton from '@/components/ui/UiSkeleton.vue'
 
 const market = useMarketStore()
 
@@ -302,9 +307,9 @@ onMounted(() => {
   text-align: center;
 }
 
-/* ---------- 木质榜单 ---------- */
+/* ---------- 榜单（2026-12-05：木质材质改账本纸，去掉页面私有材质） ---------- */
 .wood-card {
-  background: var(--wood-pale);
+  background: var(--paper-deep);
   border: var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -314,8 +319,8 @@ onMounted(() => {
   font-family: var(--font-fun);
   font-size: var(--fs-2xl);
   text-align: center;
-  color: var(--wood-text);
-  background: var(--wood-deep);
+  color: var(--paper);
+  background: var(--ink);
   border: var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);

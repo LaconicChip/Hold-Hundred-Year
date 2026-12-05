@@ -39,7 +39,7 @@
     <!-- 消息流 -->
     <section class="card list-card">
       <div v-if="loading && items.length === 0" class="empty">
-        <span class="empty-title">加载中…</span>
+        <UiSkeleton variant="text" width="8em" />
       </div>
       <div v-else-if="items.length === 0" class="empty">
         <SvgIcon name="bear" class="list-mascot" />
@@ -123,6 +123,7 @@ import {
   truthCls,
   resolveNpcCode
 } from '@/constants/messageMeta'
+import UiSkeleton from '@/components/ui/UiSkeleton.vue'
 
 const messages = useMessagesStore()
 

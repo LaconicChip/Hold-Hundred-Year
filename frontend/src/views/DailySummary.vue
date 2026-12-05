@@ -13,7 +13,9 @@
       </button>
     </header>
 
-    <div v-if="loading" class="card state-card">加载中…</div>
+    <div v-if="loading" class="card state-card">
+      <UiSkeleton variant="text" width="9em" />
+    </div>
     <div v-else-if="!data" class="empty state-card">
       <SvgIcon name="bear" class="state-mascot" />
       <span class="empty-title">暂无晚报数据</span>
@@ -124,6 +126,7 @@ import { useMarketStore } from '@/stores/market'
 import SealStamp from '@/components/SealStamp.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { fmtPctDash as fmtPct } from '@/utils/format'
+import UiSkeleton from '@/components/ui/UiSkeleton.vue'
 
 const route = useRoute()
 const router = useRouter()

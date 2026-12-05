@@ -23,7 +23,10 @@
           :name="quote.changePct > 0 ? 'arrow-up' : quote.changePct < 0 ? 'arrow-down' : 'minus'"
           class="price-arrow"
         />
-        <span class="cur-price num">{{ fmtPrice(quote.current, digits) }}</span>
+        <span class="cur-price num">
+          <UiNumber v-if="quote.current" :value="quote.current" :digits="digits" />
+          <template v-else>—</template>
+        </span>
         <span class="cur-chg num">{{ fmtSigned(chgAmount) }}</span>
         <span class="cur-pct num">{{ fmtPct(quote.changePct) }}</span>
       </div>
@@ -174,6 +177,7 @@ import StockMsgList from '@/components/StockMsgList.vue'
 import StickerTag from '@/components/StickerTag.vue'
 import SealStamp from '@/components/SealStamp.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
+import UiNumber from '@/components/ui/UiNumber.vue'
 import { priceCls, fmtPct, fmtPrice, fmtMoney } from '@/utils/format'
 
 const route = useRoute()

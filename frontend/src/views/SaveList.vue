@@ -7,7 +7,9 @@
       <h1 class="title">百年证券营业部</h1>
       <p class="slogan">“你持有一百年看看”—— 李小霄</p>
 
-      <div v-if="loading" class="rack-empty">正在翻存档…</div>
+      <div v-if="loading" class="rack-empty">
+        <UiSkeleton variant="text" width="10em" />
+      </div>
 
       <template v-else>
         <!-- 主区只留两个大入口：继续最近一份 / 新建一份 -->
@@ -155,6 +157,7 @@ import { fetchRuntimeInfo } from '@/api/runtime'
 import { fmtMoney } from '@/utils/format'
 import SvgIcon from '@/components/SvgIcon.vue'
 import bankDoor from '@/assets/img/bank-door.png'
+import UiSkeleton from '@/components/ui/UiSkeleton.vue'
 
 const router = useRouter()
 const user = useUserStore()

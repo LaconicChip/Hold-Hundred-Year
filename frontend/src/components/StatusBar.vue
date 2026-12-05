@@ -21,7 +21,10 @@
         <SvgIcon name="chart" class="lab-ic" />
         百年指数
       </span>
-      <span class="val num">{{ indexText }}</span>
+      <span class="val num">
+        <UiNumber v-if="indexNum" :value="indexNum" :digits="2" />
+        <template v-else>—</template>
+      </span>
       <span class="sub-val num">
         <template v-if="indexChg !== 0">{{ indexChgText }}</template>
         <template v-else>平盘</template>
@@ -102,6 +105,7 @@ import { useUserStore } from '@/stores/user'
 import SvgIcon from './SvgIcon.vue'
 import TierBadge from './TierBadge.vue'
 import ModePicker from './ModePicker.vue'
+import UiNumber from './ui/UiNumber.vue'
 
 const emit = defineEmits(['skipped'])
 const router = useRouter()
@@ -141,6 +145,9 @@ const indexText = computed(() => {
   const v = quotes.indexValue || market.indexValue
   return v ? v.toFixed(2) : '—'
 })
+// 数字滚动（2026-12-05，spec 附录 A.7）：指数点位交给 UiNumber 滚，
+// 没有点位时（未开盘）仍显示破折号，不滚一个假的 0。
+const indexNum = computed(() => quotes.indexValue || market.indexValue || 0)
 const indexChg = computed(() => {
   const live = quotes.indexValue
   if (live && market.prevIndex) return +(((live - market.prevIndex) / market.prevIndex) * 100).toFixed(2)
