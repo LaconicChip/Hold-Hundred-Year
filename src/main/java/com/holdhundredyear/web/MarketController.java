@@ -15,11 +15,13 @@ import com.holdhundredyear.market.MarketStateService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 市场接口（Task 10.3，spec §11）：状态聚合 / 开盘（幂等）/ 快进收官（终局态显式
@@ -50,8 +52,11 @@ public class MarketController {
 
     /** 开盘（幂等）：NOT_STARTED 开第 1 日、CLOSED 开下一日，盘中幂等返回。 */
     @PostMapping("/start")
-    public R<MarketStateDTO> start(@AuthenticationPrincipal Long userId) {
-        marketStateService.startDay(userId);
+    public R<MarketStateDTO> start(@AuthenticationPrincipal Long userId,
+                                   @RequestBody(required = false) Map<String, String> body) {
+        // 未开盘时可在请求体里带 mode 就地改模式（不新建存档）；已开盘时该字段被忽略。
+        String mode = body == null ? null : body.get("mode");
+        marketStateService.startDay(userId, mode);
         return R.ok(marketQueryService.state(userId));
     }
 

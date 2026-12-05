@@ -245,24 +245,10 @@ onUnmounted(() => {
 async function onStart() {
   if (market.loading) return
   try {
-    // 选的模式与本局不同：同档重开已经下线，换模式只能新建一份存档（这一份还没开盘、零数据）。
-    // 旧存档不会被覆盖、也不会被自动删掉——它留在存档架上，玩家想清掉自己删。
-    if (pickedMode.value && pickedMode.value !== market.mode) {
-      const tip = '换模式要新建一份存档（这一份还没开盘、零成交）。'
-        + '旧存档会原样留在存档架上，不会被覆盖。'
-      try {
-        await ElMessageBox.confirm(tip, '按新模式开一局？', {
-          type: 'info',
-          confirmButtonText: '新建并开始',
-          cancelButtonText: '再想想'
-        })
-      } catch {
-        return // 用户取消：模式选择器还在，可以改回去
-      }
-      await user.createNewSave(pickedMode.value)
-      await market.fetchState()
-    }
-    await market.start()
+    // 换模式直接就地改（2026-12-05）：未开盘的存档零成交零消息，改 game_mode 没有任何副作用，
+    // 不该逼玩家再建一份存档——原先那样一局要建两个档、留一个荒废。
+    // 已开盘时后端会忽略 mode 参数，所以这里不必区分。
+    await market.start(pickedMode.value)
   } catch (e) {
     ElMessage.error({ message: e?.message || '开始失败', grouping: true })
   }

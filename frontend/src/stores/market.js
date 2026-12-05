@@ -124,8 +124,8 @@ export const useMarketStore = defineStore('market', {
       }
     },
 
-    async start() {
-      const s = await startMarket()
+    async start(mode) {
+      const s = await startMarket(mode)
       Object.assign(this, s)
       return s
     },

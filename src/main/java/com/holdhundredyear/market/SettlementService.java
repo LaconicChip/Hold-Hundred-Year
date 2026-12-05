@@ -127,8 +127,11 @@ public class SettlementService {
 
         // 步骤②④⑪：prev_close 双写、连板统计与三连板停牌核查、OHL 重置（停牌股全部冻结）
         Map<Long, UserStockState> stateByStock = settleStocks(userId, day, board);
-        // 步骤③：T+1 解冻（2026-12-05 隔夜挂单：解冻时必须扣掉卖单冻结量，
-        // 否则 available_shares 直接置成 shares 会把挂单冻结的那部分又放出去一次）
+        // 步骤②续：收盘作废到期挂单（2026-12-05 隔夜委托语义）。必须早于 T+1 解冻——
+        // 解冻会把 available_shares 直接置成 shares，挂单冻结的那部分若还在单子里就会被重复放出来。
+        // 隔夜单（收盘后挂的）此时还没挂出来，不受影响；昨天挂的隔夜单在这里到期作废。
+        pendingOrderService.expireAll(userId, day);
+        // 步骤③：T+1 解冻（解冻时仍要扣掉卖单冻结量——收盘后挂的隔夜卖单冻结不在 expireAll 范围内）
         List<UserPosition> positions = unfreezeT1(userId);
         // 步骤⑤：融资计息（spec §6.4 权威口径：日利率 = 年化 8% / 36）
         SysUser user = sysUserMapper.selectById(userId);

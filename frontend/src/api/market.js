@@ -7,8 +7,9 @@ export function fetchMarketState() {
 }
 
 // 开盘（幂等）：POST /api/market/start -> MarketStateDTO
-export function startMarket() {
-  return http.post('/api/market/start')
+// mode 只在未开盘时生效（就地改 game_mode，不新建存档）；已开盘时后端忽略。
+export function startMarket(mode) {
+  return http.post('/api/market/start', mode ? { mode } : {})
 }
 
 // 跳到下一交易日：POST /api/market/skip -> DailySummaryDTO（终局态后端返回 400）

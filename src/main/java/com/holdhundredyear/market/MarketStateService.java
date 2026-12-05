@@ -116,18 +116,36 @@ public class MarketStateService {
      * 杜绝并发双开（重复跳空/纪元消息）。
      */
     public QuoteBoard startDay(long userId) {
+        return startDay(userId, null);
+    }
+
+    /**
+     * 开盘（或进入下一交易日），可在未开盘时顺带改模式。
+     *
+     * <p><b>为什么允许就地改模式</b>（2026-12-05）：原先换模式要新建一份存档，于是一局要建两个档、
+     * 留一个荒废。既然未开盘的存档零成交零消息，改 {@code game_mode} 没有任何副作用，
+     * 就不该逼玩家再建一个。已开盘的存档改模式会连纪元排期一起变，所以只在 NOT_STARTED 生效。
+     *
+     * @param mode 目标模式（STANDARD / QUICK），null 或与当前相同时不改动
+     */
+    public QuoteBoard startDay(long userId, String mode) {
         quoteBoardRegistry.worldLock(userId).lock();
         try {
-            return transactionTemplate.execute(status -> doStartDay(userId));
+            return transactionTemplate.execute(status -> doStartDay(userId, mode));
         } finally {
             quoteBoardRegistry.worldLock(userId).unlock();
         }
     }
 
     /** startDay 事务体（世界锁内开启，提交先于锁释放）。 */
-    private QuoteBoard doStartDay(long userId) {
+    private QuoteBoard doStartDay(long userId, String mode) {
         UserGameState gameState = requireGameState(userId);
         MarketState state = MarketState.valueOf(gameState.getMarketState());
+        if (mode != null && !mode.isBlank() && state == MarketState.NOT_STARTED
+                && !mode.equals(gameState.getGameMode())) {
+            gameState.setGameMode(mode);
+            userGameStateMapper.updateById(gameState);
+        }
         switch (state) {
             case NOT_STARTED:
                 return openDay(userId, gameState, gameState.getCurrentDay());

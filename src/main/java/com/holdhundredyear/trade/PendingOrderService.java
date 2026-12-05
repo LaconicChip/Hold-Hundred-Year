@@ -304,16 +304,41 @@ public class PendingOrderService {
         pendingOrderMapper.updateById(order);
     }
 
-    // ------------------------------------------------------------------ 熔断作废
+    // ------------------------------------------------------------------ 收盘 / 熔断作废
+
+    /**
+     * 收盘作废：{@code gameDay <= day} 的所有仍 PENDING 的单子退回冻结并转 EXPIRED。
+     *
+     * <p><b>隔夜委托的正确语义（2026-12-05 修正）</b>：隔夜单是<b>收盘后挂的单</b>，
+     * 不是"盘中挂的单能过夜"。两者靠时序自然区分：
+     * <ol>
+     *   <li>今天<b>盘中</b>挂的 A → 今天收盘结算调 expireAll(今天) → A 作废；</li>
+     *   <li>今天<b>收盘后</b>挂的 B → expireAll 已经执行过了，B 留着 → 明天开盘参与撮合；</li>
+     *   <li>明天收盘 expireAll(明天) → 把 gameDay ≤ 明天 的一并作废，于是 B 只活一个交易日。</li>
+     * </ol>
+     * 这与真实券商的"夜市委托仅下一交易日有效"一致，不需要新增字段。
+     *
+     * <p><b>必须早于 T+1 解冻</b>：解冻会把 available_shares 直接置成 shares，
+     * 挂单冻结的那部分若还在单子里就会被重复放出来。
+     */
+    public void expireAll(long userId, int day) {
+        List<UserPendingOrder> orders = pendingOrderMapper.selectList(
+                new LambdaQueryWrapper<UserPendingOrder>()
+                        .eq(UserPendingOrder::getUserId, userId)
+                        .le(UserPendingOrder::getGameDay, day)
+                        .eq(UserPendingOrder::getStatus, "PENDING")
+                        .orderByAsc(UserPendingOrder::getId));
+        for (UserPendingOrder order : orders) {
+            release(order);
+            order.setStatus("EXPIRED");
+            pendingOrderMapper.updateById(order);
+        }
+    }
 
     /**
      * 熔断提前收工作废（spec 附录 A.1 纪元 5）：<b>当日</b>挂的单全部转 VOIDED 并退回冻结。
      *
-     * <p>2026-12-05 起挂单支持隔夜，所以这里只作废当天的——昨天没成交的老单子不该被今天的
-     * 熔断一起清掉（玩家隔夜挂单图的就是"明天开盘帮我排队"）。
-     *
-     * <p>收盘不再作废挂单（那是旧口径）：{@code SettlementService} 里已不再调 {@code expireAll}，
-     * 改为在 {@code unfreezeT1} 里扣掉卖单冻结量，让单子连同冻结一起过夜。
+     * <p>只作废当日的——熔断之后玩家还能挂隔夜委托（留到次日），那些不该被这次熔断清掉。
      */
     public void voidAll(long userId, int day) {
         List<UserPendingOrder> orders = pendingOrderMapper.selectList(
@@ -329,8 +354,8 @@ public class PendingOrderService {
         }
         if (!orders.isEmpty()) {
             notifyPublisher.system(userId, day, "熔断：当日挂单作废",
-                    "今天触发了熔断，今天挂的单全部作废，冻结的资金与可卖股数已原路退回；"
-                            + "隔夜的老单子不受影响。");
+                    "今天触发了熔断，今天盘中挂的单全部作废，冻结的资金与可卖股数已原路退回；"
+                            + "收盘后挂的隔夜委托不受影响。");
         }
     }
 
@@ -443,15 +468,25 @@ public class PendingOrderService {
         return gs;
     }
 
-    /** 市场态门禁：仅两个开盘时段可挂单/撤单（休市挂单没有撮合机会，只会白冻一天）。 */
+    /**
+     * 挂单/撤单的市场态门禁：<b>除终态外都允许</b>。
+     *
+     * <p><b>为什么不是"仅开盘时段"</b>（2026-12-05 修正）：隔夜委托就是<b>收盘后挂的单</b>，
+     * 早先那道"仅两个开盘时段可挂单"的门禁把它整个挡在门外。真实券商里：
+     * 盘中的委托当日有效、收盘自动作废；收盘后（夜市）挂的委托留到下一交易日。
+     * 两条语义靠时序区分——{@code expireAll} 在收盘结算时执行过一次，
+     * 之后挂的单自然就留到了次日。
+     *
+     * <p>午休挂单同样放行：下午开盘就会撮合。
+     */
     private void requireTradingState(UserGameState gs) {
         MarketState state = MarketState.valueOf(gs.getMarketState());
         switch (state) {
-            case MORNING_OPEN, AFTERNOON_OPEN -> {
-            }
-            case LUNCH_BREAK -> throw new BizException(ErrorCode.NOT_TRADING_TIME);
             case FINISHED, BANKRUPT -> throw new BizException(ErrorCode.FINISHED_STATE);
-            default -> throw new BizException(ErrorCode.MARKET_CLOSED);
+            default -> {
+                // 盘中挂单当日有效；收盘后挂单是隔夜委托。撮合只在 tick 推进时发生，
+                // 收盘后单子挂着不动，不会凭空成交。
+            }
         }
     }
 

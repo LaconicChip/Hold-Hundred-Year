@@ -270,37 +270,68 @@ class PendingOrderServiceTest {
         assertEquals(800, position(userId, STOCK).getShares());
     }
 
-    // ------------------------------------------------------------------ 隔夜 / 熔断
+    // ------------------------------------------------------------------ 隔夜委托 / 熔断
 
     @Test
-    void ordersSurviveOvernightWithFrozenCashIntact() {
+    void intradayOrderExpiresAtClose() {
         long userId = seedInMarket();
         PendingOrderDTO buy = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
 
-        // 跳过当日（收盘结算）：旧口径会在这里把挂单作废，隔夜挂单要留着
+        // 盘中挂的单：收盘结算时作废（这才是真实语义——隔夜单专指收盘后挂的）
         marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
         settlementService.settle(userId);
 
-        assertEquals("PENDING", order(userId, buy.getId()).getStatus(), "隔夜挂单必须留到次日");
-        assertEquals(0, asDecimal("16005.00").compareTo(frozenCash(userId)),
-                "隔夜挂单的冻结资金不能被收盘放掉");
+        assertEquals("EXPIRED", order(userId, buy.getId()).getStatus(), "盘中挂的单收盘必须作废");
+        assertEquals(0, BigDecimal.ZERO.compareTo(frozenCash(userId)), "冻结资金要退回");
         assertEquals(0, asDecimal("100000.00").compareTo(balance(userId)));
+    }
+
+    @Test
+    void orderPlacedAfterCloseSurvivesToNextDay() {
+        long userId = seedInMarket();
+        // 先收盘
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+
+        // 收盘后挂单 = 隔夜委托
+        PendingOrderDTO overnight = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
+
+        assertEquals("PENDING", order(userId, overnight.getId()).getStatus(), "收盘后挂的单必须留着");
+        assertEquals(0, asDecimal("16005.00").compareTo(frozenCash(userId)),
+                "隔夜委托的冻结资金不能被收盘放掉");
+    }
+
+    @Test
+    void overnightOrderExpiresAtNextClose() {
+        long userId = seedInMarket();
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+        PendingOrderDTO overnight = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
+
+        // 次日：先开盘（隔夜单此时参与撮合），再收盘
+        marketStateService.startDay(userId);
+        marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
+        settlementService.settle(userId);
+
+        assertEquals("EXPIRED", order(userId, overnight.getId()).getStatus(),
+                "隔夜委托在次日收盘必须作废");
+        assertEquals(0, BigDecimal.ZERO.compareTo(frozenCash(userId)));
     }
 
     @Test
     void overnightSellOrderStaysFrozenOutOfAvailable() {
         long userId = seedInMarket();
         givePosition(userId, STOCK, 1000, 1000);
-        PendingOrderDTO sell = pendingOrderService.place(userId, sell(STOCK, "184.00", 600));
-
         marketStateService.toSettling(userId, MarketState.MORNING_OPEN);
         settlementService.settle(userId);
+
+        PendingOrderDTO sell = pendingOrderService.place(userId, sell(STOCK, "184.00", 600));
 
         assertEquals("PENDING", order(userId, sell.getId()).getStatus());
         UserPosition position = position(userId, STOCK);
         assertEquals(1000, position.getShares(), "总股数不变");
         assertEquals(400, position.getAvailableShares(),
-                "T+1 解冻后仍要扣掉挂单冻结的 600 股，否则等于把这部分又放出去一次");
+                "隔夜卖单冻结的 600 股不能算进可卖");
     }
 
     @Test
@@ -313,22 +344,6 @@ class PendingOrderServiceTest {
         assertEquals("VOIDED", order(userId, today.getId()).getStatus(),
                 "熔断要作废当日的单子");
         assertEquals(0, BigDecimal.ZERO.compareTo(frozenCash(userId)));
-    }
-
-    @Test
-    void voidAllKeepsOvernightOrders() {
-        long userId = seedInMarket();
-        PendingOrderDTO old = pendingOrderService.place(userId, buy(STOCK, "160.00", LOT));
-        // 手工把这一单挪到昨天，模拟隔夜老单
-        UserPendingOrder row = order(userId, old.getId());
-        row.setGameDay(currentDay(userId) - 1);
-        pendingOrderMapper.updateById(row);
-
-        pendingOrderService.voidAll(userId, currentDay(userId));
-
-        assertEquals("PENDING", order(userId, old.getId()).getStatus(),
-                "隔夜老单不该被今天的熔断清掉");
-        assertEquals(0, asDecimal("16005.00").compareTo(frozenCash(userId)), "老单冻结保持");
     }
 
     @Test
