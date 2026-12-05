@@ -1,90 +1,89 @@
 <template>
-  <div class="trade-card card">
-    <!-- 顶部一行：现价 / 涨跌 / 可用资金（窄屏放得下，不必再翻页找价） -->
+  <div class="trade-card">
+    <!-- 一行：现价 / 涨跌 / 可用 / 收起（窄屏抽屉用） -->
     <div class="trade-top">
-      <b class="tt-price num" :class="[priceCls(changePct), flashCls]">{{ fmtPrice(price, digits) }}</b>
+      <b class="tt-price num" :class="priceCls(changePct)">{{ fmtPrice(price, digits) }}</b>
       <span class="tt-pct num" :class="priceCls(changePct)">{{ fmtPct(changePct) }}</span>
       <span class="tt-cash">可用 <b class="num">{{ fmtMoney(availCash) }}</b></span>
+      <button class="tt-close" @click="$emit('close')">收起</button>
     </div>
 
-    <div class="trade-ticket">
-      <!-- 方向 + 价格类型，同一行 -->
-      <div class="row-top">
-        <div class="side-tabs">
-          <button class="side-tab buy" :class="{ on: side === 'buy' }" @click="side = 'buy'">买入</button>
-          <button class="side-tab sell" :class="{ on: side === 'sell' }" @click="side = 'sell'">卖出</button>
-        </div>
-        <div class="mode-tabs">
-          <button class="mode-tab" :class="{ on: mode === 'market' }" @click="mode = 'market'">市价</button>
-          <button class="mode-tab" :class="{ on: mode === 'limit' }" @click="mode = 'limit'">限价</button>
-        </div>
+    <div class="row-top">
+      <div class="side-tabs">
+        <button class="side-tab buy" :class="{ on: side === 'buy' }" @click="side = 'buy'">买入</button>
+        <button class="side-tab sell" :class="{ on: side === 'sell' }" @click="side = 'sell'">卖出</button>
       </div>
-
-      <!-- 委托价：− / 数字 / + 三栏（参考证券软件） -->
-      <div v-if="mode === 'limit'" class="field">
-        <span class="field-lab">委托价</span>
-        <button class="step" @click="stepPrice(-1)">−</button>
-        <input v-model.number="limitPrice" class="field-input num" type="number"
-               :step="priceStep" :min="0" inputmode="decimal" />
-        <button class="step" @click="stepPrice(1)">+</button>
-        <span class="field-tip">{{ isOpen ? '涨停' : '预估涨停' }} {{ fmtPrice(effLimitUp, digits) }}</span>
+      <div class="mode-tabs">
+        <button class="mode-tab" :class="{ on: mode === 'market' }" @click="mode = 'market'">市价</button>
+        <button class="mode-tab" :class="{ on: mode === 'limit' }" @click="mode = 'limit'">限价</button>
       </div>
+    </div>
 
-      <!-- 数量：− / 数字 / + 三栏 -->
-      <div class="field">
-        <span class="field-lab">数量</span>
-        <button class="step" @click="stepQty(-1)">−</button>
-        <input v-model.number="qty" class="field-input num" type="number"
-               step="100" min="0" inputmode="numeric" placeholder="股数" />
-        <button class="step" @click="stepQty(1)">+</button>
-        <span class="field-tip">{{ side === 'buy' ? '可买' : '可卖' }} {{ side === 'buy' ? maxBuy : maxSell }} 股</span>
-      </div>
+    <!-- 委托价：− / 数字 / +，右侧叠两行涨跌停（涨停在上、跌停在下，参考证券软件） -->
+    <div v-if="mode === 'limit'" class="field">
+      <span class="field-lab">委托价</span>
+      <button class="step" @click="stepPrice(-1)">−</button>
+      <input v-model.number="limitPrice" class="field-input num" type="number"
+             :step="priceStep" :min="0" inputmode="decimal" />
+      <button class="step" @click="stepPrice(1)">+</button>
+    </div>
 
-      <!-- 快捷仓位 -->
-      <div class="quick-row">
-        <button class="quick" @click="setFraction(0.25)">1/4仓</button>
-        <button class="quick" @click="setFraction(1/3)">1/3仓</button>
-        <button class="quick" @click="setFraction(0.5)">1/2仓</button>
-        <button class="quick" @click="setFraction(1)">全仓</button>
-      </div>
+    <div class="field">
+      <span class="field-lab">数量</span>
+      <button class="step" @click="stepQty(-1)">−</button>
+      <input v-model.number="qty" class="field-input num" type="number"
+             step="100" min="0" inputmode="numeric" placeholder="股数" />
+      <button class="step" @click="stepQty(1)">+</button>
+    </div>
 
-      <!-- 费用预估压成一行，不占版面 -->
-      <div class="fee-line">
-        <span>{{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}</span>
+    <div class="quick-row">
+      <button class="quick" @click="setFraction(0.25)">1/4仓</button>
+      <button class="quick" @click="setFraction(1/3)">1/3仓</button>
+      <button class="quick" @click="setFraction(0.5)">1/2仓</button>
+      <button class="quick" @click="setFraction(1)">全仓</button>
+    </div>
+
+    <!-- 信息条：涨跌停（限价时）+ 可买/合计，独立一行，不跟输入框抢宽度 -->
+    <div class="info-line">
+      <template v-if="mode === 'limit'">
+        <span class="lim up">{{ limitLabel }}涨停 {{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</span>
+        <span class="lim down">{{ limitLabel }}跌停 {{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</span>
+      </template>
+      <span class="lim info-right">
+        {{ side === 'buy' ? '可买' : '可卖' }} {{ side === 'buy' ? maxBuy : maxSell }} 股 ·
+        {{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}
         <b class="num">{{ fmtMoney(activeTotal) }}</b>
-        <span class="fee-comm">佣金 {{ fmtMoney(activeCommission) }}</span>
-      </div>
+      </span>
+    </div>
 
-      <button class="btn trade-btn" :class="side" :disabled="activeDisabled" @click="submit">
-        {{ submitLabel }}
+    <button class="btn trade-btn" :class="side" :disabled="activeDisabled" @click="submit">
+      {{ submitLabel }}
+    </button>
+    <div v-if="activeReason" class="reason">{{ activeReason }}</div>
+    <div v-else-if="phaseNote" class="reason">{{ phaseNote }}</div>
+
+    <div class="orders-mini">
+      <button class="orders-toggle" @click="ordersOpen = !ordersOpen">
+        当前委托 <b class="num">{{ orders.length }}</b> 笔
+        <span class="chev">{{ ordersOpen ? '▲' : '▼' }}</span>
       </button>
-      <div v-if="activeReason" class="reason">{{ activeReason }}</div>
-      <div v-else-if="!isOpen" class="reason">休市 · 限价单为隔夜委托</div>
-
-      <!-- 当前委托默认折叠，点一下才展开 -->
-      <div class="orders-mini">
-        <button class="orders-toggle" @click="ordersOpen = !ordersOpen">
-          当前委托 <b class="num">{{ orders.length }}</b> 笔
-          <span class="chev">{{ ordersOpen ? '▲' : '▼' }}</span>
-        </button>
-        <div v-if="ordersOpen && orders.length" class="order-list">
-          <div v-for="o in orders" :key="o.id" class="order-item">
-            <div class="order-main">
-              <span class="order-side" :class="o.side === 'BUY' ? 'buy' : 'sell'">
-                {{ o.side === 'BUY' ? '买' : '卖' }}
-              </span>
-              <span class="order-name">{{ o.stockName }}</span>
-              <span v-if="o.gameDay < marketDay" class="order-overnight">隔夜</span>
-            </div>
-            <div class="order-sub">
-              <span class="num order-price">¥{{ fmtPrice(o.limitPrice, digits) }}</span>
-              <span class="num order-fill">{{ o.filledShares }}/{{ o.shares }}</span>
-              <button class="order-cancel" :disabled="orderBusy" @click="onCancel(o)">撤</button>
-            </div>
+      <div v-if="ordersOpen && orders.length" class="order-list">
+        <div v-for="o in orders" :key="o.id" class="order-item">
+          <div class="order-main">
+            <span class="order-side" :class="o.side === 'BUY' ? 'buy' : 'sell'">
+              {{ o.side === 'BUY' ? '买' : '卖' }}
+            </span>
+            <span class="order-name">{{ o.stockName }}</span>
+            <span v-if="o.gameDay < marketDay" class="order-overnight">隔夜</span>
+          </div>
+          <div class="order-sub">
+            <span class="num order-price">¥{{ fmtPrice(o.limitPrice, digits) }}</span>
+            <span class="num order-fill">{{ o.filledShares }}/{{ o.shares }}</span>
+            <button class="order-cancel" :disabled="orderBusy" @click="onCancel(o)">撤</button>
           </div>
         </div>
-        <div v-else-if="ordersOpen" class="order-none">没有挂单</div>
       </div>
+      <div v-else-if="ordersOpen" class="order-none">没有挂单</div>
     </div>
   </div>
 </template>
@@ -120,10 +119,12 @@ const props = defineProps({
   limitDown: { type: Number, default: 0 },
   // 隔夜委托用的预测明日涨跌停（今收 × ±幅度）：收盘后挂单时今日的板已经失效
   nextLimitUp: { type: Number, default: 0 },
-  nextLimitDown: { type: Number, default: 0 }
+  nextLimitDown: { type: Number, default: 0 },
+  /** 市场态（MORNING_OPEN/LUNCH_BREAK/CLOSED/...）：用来区分「午休挂单」与「隔夜委托」 */
+  marketState: { type: String, default: '' }
 })
 
-const emit = defineEmits(['traded'])
+const emit = defineEmits(['traded', 'close'])
 const quotes = useQuotesStore()
 const market = useMarketStore()
 const digits = computed(() => priceDigits(quotes.defOf(props.stockId)))
@@ -146,21 +147,6 @@ const availCash = computed(() => {
 })
 const marketDay = computed(() => market.currentDay || 0)
 
-// 现价跳动闪烁
-const flashCls = ref('')
-const prevPrice = ref(props.price)
-watch(
-  () => props.price,
-  (val) => {
-    if (val > prevPrice.value) flashCls.value = 'flash-up'
-    else if (val < prevPrice.value) flashCls.value = 'flash-down'
-    prevPrice.value = val
-    setTimeout(() => {
-      flashCls.value = ''
-    }, 650)
-  }
-)
-
 // 切到限价时若还没填价，默认给现价（省一次输入）
 watch(mode, (m) => {
   if (m === 'limit' && !(limitPrice.value > 0) && props.price > 0) {
@@ -168,10 +154,24 @@ watch(mode, (m) => {
   }
 })
 
-// 生效涨跌停：盘中用今日的板；收盘后挂的是隔夜委托，今日的板到明天就失效了，
-// 必须换成「今收 × ±幅度」的预测明日涨跌停——否则玩家按今天的涨停价填单会被后端拒。
-const effLimitUp = computed(() => (props.isOpen ? props.limitUp : (props.nextLimitUp || props.limitUp)))
-const effLimitDown = computed(() => (props.isOpen ? props.limitDown : (props.nextLimitDown || props.limitDown)))
+/**
+ * 交易阶段（2026-12-05）：
+ * open   = 盘中（含下午）— 今日的板、当日有效
+ * lunch  = 午休 — 打的是今天下午的单，**不是隔夜**
+ * closed = 收盘后/未开盘 — 隔夜委托，按明日涨跌停校验
+ */
+const phase = computed(() => {
+  const s = props.marketState
+  if (s === 'MORNING_OPEN' || s === 'AFTERNOON_OPEN') return 'open'
+  if (s === 'LUNCH_BREAK') return 'lunch'
+  return 'closed'
+})
+// 用哪套板：盘中与午休都用今天的；只有收盘后（真隔夜）才换明日的。
+// 拿不到明日价时显示「—」而不回退成今天——回退会让玩家以为这就是明日的板。
+const useNext = computed(() => phase.value === 'closed')
+const effLimitUp = computed(() => (useNext.value ? props.nextLimitUp : props.limitUp))
+const effLimitDown = computed(() => (useNext.value ? props.nextLimitDown : props.limitDown))
+const limitLabel = computed(() => (useNext.value ? '明' : ''))
 
 // 计价基准：市价用现价，限价用委托价
 const basePrice = computed(() =>
@@ -228,10 +228,10 @@ const activeReason = computed(() => {
   if (mode.value === 'limit') {
     if (!(limitPrice.value > 0)) return '先填委托价'
     if (effLimitUp.value > 0 && limitPrice.value > effLimitUp.value + 1e-9) {
-      return props.isOpen ? '委托价高于今日涨停价' : '委托价高于预测明日涨停价'
+      return phase.value === 'closed' ? '委托价高于预测明日涨停价' : '委托价高于今日涨停价'
     }
     if (effLimitDown.value > 0 && limitPrice.value < effLimitDown.value - 1e-9) {
-      return props.isOpen ? '委托价低于今日跌停价' : '委托价低于预测明日跌停价'
+      return phase.value === 'closed' ? '委托价低于预测明日跌停价' : '委托价低于今日跌停价'
     }
   } else if (side.value === 'buy' && props.limitUp > 0 && props.price >= props.limitUp - 1e-9) {
     return '涨停封死，买单排不上'
@@ -247,8 +247,14 @@ const activeDisabled = computed(() => !!activeReason.value || loading.value)
 const submitLabel = computed(() => {
   const verb = side.value === 'buy' ? '买入' : '卖出'
   if (mode.value === 'market') return `市价${verb}`
-  // 休市时挂的是隔夜委托，按钮上要说清楚
-  return props.isOpen ? `挂${verb}单` : `隔夜挂${verb}单`
+  // 只有收盘后挂的才叫隔夜；午休挂的是下午的单
+  return phase.value === 'closed' ? `隔夜挂${verb}单` : `挂${verb}单`
+})
+/** 阶段提示：午休说清楚是"下午撮合"，收盘说清楚是"隔夜" */
+const phaseNote = computed(() => {
+  if (phase.value === 'lunch') return '午休中 · 挂单下午开盘后撮合，收盘未成交自动作废'
+  if (phase.value === 'closed') return '休市 · 限价单为隔夜委托，按明日涨跌停校验'
+  return ''
 })
 
 async function submit() {
@@ -319,23 +325,25 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.trade-card { padding: var(--sp-3) var(--sp-4); }
-.trade-top { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.tt-price { font-size: var(--fs-xl); }
+.trade-card { padding: var(--sp-2) var(--sp-3); }
+.trade-top { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: 4px; }
+.tt-price { font-size: var(--fs-xl); line-height: 1.1; }
 .tt-pct { font-size: var(--fs-sm); font-weight: 700; }
 .tt-cash { margin-left: auto; font-size: var(--fs-xs); color: var(--ink-2); }
-.trade-banner {
-  background: var(--yellow-soft);
+.tt-close {
+  display: none;
   border: var(--border-thin);
-  border-radius: var(--radius-sm);
-  padding: 3px var(--sp-2);
+  background: var(--card);
+  color: var(--ink-2);
+  border-radius: var(--radius-pill);
+  padding: 1px 10px;
   font-size: var(--fs-xs);
   font-weight: 700;
-  text-align: center;
-  margin-bottom: var(--sp-2);
+  cursor: pointer;
+  font-family: var(--font-body);
 }
-.trade-ticket { display: flex; flex-direction: column; gap: var(--sp-2); }
-.row-top { display: flex; align-items: center; gap: var(--sp-2); }
+.trade-ticket { display: flex; flex-direction: column; gap: 4px; }
+.row-top { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 2px; }
 .side-tabs {
   flex: 1;
   display: grid;
@@ -352,7 +360,7 @@ onUnmounted(() => {
   font-family: var(--font-body);
   font-size: var(--fs-base);
   font-weight: 800;
-  padding: 6px 0;
+  padding: 4px 0;
   cursor: pointer;
 }
 .side-tab + .side-tab { border-left: var(--border); }
@@ -364,7 +372,7 @@ onUnmounted(() => {
   background: var(--card);
   color: var(--ink-2);
   border-radius: var(--radius-sm);
-  padding: 4px 8px;
+  padding: 3px 7px;
   font-size: var(--fs-xs);
   font-weight: 700;
   cursor: pointer;
@@ -372,119 +380,122 @@ onUnmounted(() => {
 }
 .mode-tab.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
-/* 一行：标签 + − + 输入 + + + 右侧提示 */
+/* 一行：标签 + − + 输入 + + + 右侧叠两行涨跌停 */
 .field {
   display: grid;
-  grid-template-columns: 42px 32px 1fr 32px;
+  grid-template-columns: 40px 28px minmax(0, 1fr) 28px;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
-.field-lab { font-size: var(--fs-sm); color: var(--ink-2); }
+.field-lab { font-size: var(--fs-xs); color: var(--ink-2); }
 .step {
   border: var(--border-thin);
   background: var(--card);
   color: var(--ink);
   border-radius: var(--radius-sm);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-base);
   font-weight: 700;
   line-height: 1;
-  padding: 5px 0;
+  padding: 4px 0;
   cursor: pointer;
   font-family: var(--font-body);
 }
 .field-input {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
+  box-sizing: border-box;
   text-align: center;
   font-family: var(--font-num);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-base);
   font-weight: 700;
   color: var(--ink);
   background: var(--card);
   border: var(--border-thin);
   border-radius: var(--radius-sm);
-  padding: 5px 2px;
+  padding: 4px 2px;
   -moz-appearance: textfield;
 }
 .field-input::-webkit-inner-spin-button,
 .field-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.field-tip {
-  grid-column: 2 / -1;
-  text-align: right;
-  font-size: var(--fs-xs);
-  color: var(--ink-2);
+/* 信息条：一行装下涨跌停与可买/合计 */
+.info-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  font-size: 10px;
+  line-height: 1.3;
+  flex-wrap: wrap;
 }
+.lim { color: var(--ink-2); white-space: nowrap; }
+.lim.up { color: var(--up); }
+.lim.down { color: var(--down); }
+.lim.info-right { margin-left: auto; color: var(--ink-2); }
+.lim b { color: var(--ink); }
+
 .quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .quick {
   border: var(--border-thin);
   background: var(--card);
   color: var(--ink-2);
   border-radius: var(--radius-sm);
-  padding: 4px 0;
+  padding: 3px 0;
   font-size: var(--fs-xs);
   font-weight: 700;
   cursor: pointer;
   font-family: var(--font-body);
 }
-.fee-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-  font-size: var(--fs-xs);
-  color: var(--ink-2);
-}
-.fee-line b { font-size: var(--fs-base); color: var(--ink); }
-.fee-comm { margin-left: auto; }
 .trade-btn {
   width: 100%;
   justify-content: center;
   color: var(--on-brand);
-  font-size: var(--fs-lg);
-  padding: 10px 18px;
+  font-size: var(--fs-md);
+  padding: 8px 18px;
 }
 .trade-btn.buy { background: var(--up); }
 .trade-btn.sell { background: var(--down); }
 .trade-btn:disabled { color: var(--ink); }
-.reason { color: var(--orange); font-size: var(--fs-xs); font-weight: 700; text-align: center; }
+.reason {
+  color: var(--orange);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.3;
+}
 
-/* 当前委托折叠 */
-.orders-mini { border-top: 1px dashed var(--dash); padding-top: 4px; }
+.orders-mini { border-top: 1px dashed var(--dash); padding-top: 2px; }
 .orders-toggle {
   width: 100%;
   border: 0;
   background: transparent;
   color: var(--ink-2);
   font-family: var(--font-body);
-  font-size: var(--fs-xs);
+  font-size: 10px;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 .chev { float: right; }
 .order-list { margin-top: 2px; }
-.order-none { font-size: var(--fs-xs); color: var(--ink-2); padding: 2px 0; }
+.order-none { font-size: 10px; color: var(--ink-2); }
 .order-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--sp-2);
-  padding: 4px 0;
+  padding: 3px 0;
   border-bottom: 1px solid var(--line);
-  font-size: var(--fs-xs);
+  font-size: 10px;
 }
 .order-item:last-child { border-bottom: 0; }
-.order-main, .order-sub { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.order-side {
-  font-weight: 800;
-  padding: 0 4px;
-  border-radius: var(--radius-sm);
-  color: var(--on-brand);
-}
+.order-main, .order-sub { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.order-side { font-weight: 800; padding: 0 3px; border-radius: var(--radius-sm); color: var(--on-brand); }
 .order-side.buy { background: var(--up); }
 .order-side.sell { background: var(--down); }
 .order-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.order-overnight { border: var(--border-thin); border-radius: var(--radius-sm); padding: 0 3px; }
+.order-overnight { border: var(--border-thin); border-radius: var(--radius-sm); padding: 0 2px; }
 .order-price { font-weight: 700; }
 .order-fill { color: var(--ink-2); }
 .order-cancel {
@@ -492,19 +503,16 @@ onUnmounted(() => {
   background: var(--card);
   color: var(--ink-2);
   border-radius: var(--radius-sm);
-  padding: 1px 7px;
-  font-size: var(--fs-xs);
+  padding: 0 5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
   font-family: var(--font-body);
 }
 .order-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.flash-up { animation: flashUp 0.6s ease-out; }
-.flash-down { animation: flashDown 0.6s ease-out; }
-@keyframes flashUp { 0% { background: var(--up-flash); } 100% { background: var(--card); } }
-@keyframes flashDown { 0% { background: var(--down-flash); } 100% { background: var(--card); } }
-@media (prefers-reduced-motion: reduce) {
-  .flash-up, .flash-down { animation: none; }
+@media (max-width: 1100px) {
+  /* 抽屉里：去掉卡片外框，但留一点左右边距，否则 + 按钮贴着屏幕边 */
+  .trade-card { padding: 0 var(--sp-2); }
+  .tt-close { display: inline-block; }
 }
 </style>

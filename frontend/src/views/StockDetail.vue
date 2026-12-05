@@ -141,16 +141,6 @@
       </div>
 
       <aside class="detail-side" :class="{ open: tradeOpen }">
-        <!-- 抽屉顶部价格条：窄屏下抽屉占掉下半屏，玩家靠这条看实时价挂单 -->
-        <div class="drawer-price">
-          <span class="dp-name">{{ stock.name }}</span>
-          <b class="dp-cur num" :class="priceCls(quote.changePct)">
-            <UiNumber v-if="quote.current" :value="quote.current" :digits="digits" />
-            <template v-else>—</template>
-          </b>
-          <span class="dp-pct num" :class="priceCls(quote.changePct)">{{ fmtPct(quote.changePct) }}</span>
-          <button class="dp-close" @click="tradeOpen = false">收起</button>
-        </div>
         <StockTradePanel
           :stock-id="stock.id"
           :price="quote.current"
@@ -164,6 +154,8 @@
           :limit-down="limitDownPrice"
           :next-limit-up="nextLimitUpPrice"
           :next-limit-down="nextLimitDownPrice"
+          :market-state="market.marketState"
+          @close="tradeOpen = false"
           @traded="onTraded"
         />
       </aside>
@@ -509,7 +501,7 @@ watch(stockId, async () => {
     bottom: 0;
     top: auto;
     z-index: 900;
-    max-height: 46vh;
+    max-height: 38vh;
     overflow-y: auto;
     background: var(--paper);
     border-top: var(--border);
