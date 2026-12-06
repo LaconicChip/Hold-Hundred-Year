@@ -45,6 +45,9 @@ export const useQuotesStore = defineStore('quotes', {
             low: r.low ?? null,
             limitUp: r.limitUp ?? null,
             limitDown: r.limitDown ?? null,
+            // 预测明日涨跌停：个股页的隔夜挂单面板读这两个键，别在投影时丢掉
+            nextLimitUp: r.nextLimitUp ?? null,
+            nextLimitDown: r.nextLimitDown ?? null,
             limitUpStreak: r.limitUpStreak || 0,
             halted: !!r.halted,
             st: !!r.st,
@@ -110,6 +113,9 @@ export const useQuotesStore = defineStore('quotes', {
           low: prev ? prev.low ?? null : null,
           limitUp: prev ? prev.limitUp ?? null : null,
           limitDown: prev ? prev.limitDown ?? null : null,
+          // 同 limitUp/limitDown：WS 快照不带，沿用上次 REST 的值，别把预测板抹成「—」
+          nextLimitUp: prev ? prev.nextLimitUp ?? null : null,
+          nextLimitDown: prev ? prev.nextLimitDown ?? null : null,
           limitUpStreak: prev ? prev.limitUpStreak || 0 : 0,
           halted: prev ? !!prev.halted : false,
           st: prev ? !!prev.st : false,
@@ -139,6 +145,9 @@ export const useQuotesStore = defineStore('quotes', {
           low: q.low != null ? q.low : null,
           limitUp: q.limitUp ?? null,
           limitDown: q.limitDown ?? null,
+          // 次日预测涨跌停：只有 REST 下发（WS 快照不带），漏抄就会一直显示「—」
+          nextLimitUp: q.nextLimitUp ?? null,
+          nextLimitDown: q.nextLimitDown ?? null,
           limitUpStreak: q.limitUpStreak || 0,
           halted: !!q.halted,
           st: !!q.st,
@@ -163,6 +172,9 @@ export const useQuotesStore = defineStore('quotes', {
           low: null,
           limitUp: null,
           limitDown: null,
+          // 预测板同样是 REST 一次性下发的口径，跨日先清空，等重拉再填
+          nextLimitUp: null,
+          nextLimitDown: null,
           limitUpStreak: 0,
           halted: false,
           st: false,
