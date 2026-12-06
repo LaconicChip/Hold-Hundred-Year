@@ -824,7 +824,9 @@ onUnmounted(() => {
    断点由 utils/viewport.js 决定（与 StockDetail.vue 抽屉的 @media 同值），
    所以这里不需要再写 @media。
    ====================================================================== */
-.trade-narrow { padding: 0 var(--sp-1); }
+/* iPad 竖屏（820/834）也走这套抽屉：不限宽的话左栏会被拉到 600 多 px，
+   大框里的数字飘在中间很空。620 是量出来的：右栏按内容定宽后左栏约 380px。 */
+.trade-narrow { padding: 0 var(--sp-1); max-width: 620px; margin: 0 auto; }
 .trade-top { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: 4px; }
 .tt-price { font-size: var(--fs-lg); line-height: 1.1; }
 .tt-pct { font-size: var(--fs-base); font-weight: 700; }
@@ -878,9 +880,11 @@ onUnmounted(() => {
 }
 .trade-narrow .mode-tab.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
+/* 右栏按内容定宽（max-content），左栏吃掉剩下的全部宽度：
+   固定 1fr 分栏在平板竖屏上会让右栏摊到 300 多 px、卡片右边一片空 */
 .trade-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   gap: 10px;
   align-items: stretch;
 }
@@ -978,11 +982,18 @@ onUnmounted(() => {
   line-height: 1.3;
   padding-top: 2px;
   min-width: 0;
+  /* 余额大到七位数时也别把左栏挤没了，多出来的位数在行内换行 */
+  max-width: 240px;
 }
 .lim { color: var(--ink-2); white-space: normal; }
 .lim b { color: var(--ink); font-size: var(--fs-base); }
 .trade-right .lim.up,
 .trade-right .lim.down {
+  /* 标签顶左、数字顶右：卡片被拉到整栏宽时中间不会空一片 */
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   border: var(--border-thin);
   border-radius: var(--radius-sm);
   padding: 4px 7px;
