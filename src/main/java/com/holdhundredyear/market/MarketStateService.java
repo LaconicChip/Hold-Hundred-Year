@@ -25,6 +25,7 @@ import com.holdhundredyear.market.quote.QuoteBoard;
 import com.holdhundredyear.trade.IpoService;
 import com.holdhundredyear.world.EraScheduler;
 import com.holdhundredyear.world.WorldRandom;
+import com.holdhundredyear.world.WorldSeeder;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.stereotype.Service;
@@ -80,6 +81,7 @@ public class MarketStateService {
     private final EventFactory eventFactory;
     private final SealMachine sealMachine = new SealMachine();
     private final DayOpenApplier dayOpenApplier;
+    private final WorldSeeder worldSeeder;
     private final TransactionTemplate transactionTemplate;
 
     public MarketStateService(UserGameStateMapper userGameStateMapper,
@@ -92,6 +94,7 @@ public class MarketStateService {
                               IpoService ipoService,
                               EventFactory eventFactory,
                               DayOpenApplier dayOpenApplier,
+                              WorldSeeder worldSeeder,
                               PlatformTransactionManager transactionManager) {
         this.userGameStateMapper = userGameStateMapper;
         this.userStockStateMapper = userStockStateMapper;
@@ -103,6 +106,7 @@ public class MarketStateService {
         this.ipoService = ipoService;
         this.eventFactory = eventFactory;
         this.dayOpenApplier = dayOpenApplier;
+        this.worldSeeder = worldSeeder;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -123,8 +127,14 @@ public class MarketStateService {
      * 开盘（或进入下一交易日），可在未开盘时顺带改模式。
      *
      * <p><b>为什么允许就地改模式</b>（2026-12-05）：原先换模式要新建一份存档，于是一局要建两个档、
-     * 留一个荒废。既然未开盘的存档零成交零消息，改 {@code game_mode} 没有任何副作用，
+     * 留一个荒废。未开盘的存档零成交零消息，改 {@code game_mode} 不会动到任何账目，
      * 就不该逼玩家再建一个。已开盘的存档改模式会连纪元排期一起变，所以只在 NOT_STARTED 生效。
+     *
+     * <p><b>但"没有账目副作用"不等于"没有副作用"</b>（2026-12-06 补）：{@code user_era} 与
+     * {@code user_script_day} 都是按年长掷出来的，改模式必须同事务调
+     * {@link WorldSeeder#reseedSchedule(long, long, GameMode)} 一起重排——只写 {@code game_mode}
+     * 会留下"模式是快速、排期是标准"的档，36 天走不完 11 个纪元，而且引擎（按模式重掷）与
+     * 展示/剧本（读落库）会用两套纪元，纪元主题股随之失准。
      *
      * @param mode 目标模式（STANDARD / QUICK），null 或与当前相同时不改动
      */
@@ -141,10 +151,18 @@ public class MarketStateService {
     private QuoteBoard doStartDay(long userId, String mode) {
         UserGameState gameState = requireGameState(userId);
         MarketState state = MarketState.valueOf(gameState.getMarketState());
-        if (mode != null && !mode.isBlank() && state == MarketState.NOT_STARTED
-                && !mode.equals(gameState.getGameMode())) {
-            gameState.setGameMode(mode);
-            userGameStateMapper.updateById(gameState);
+        if (state == MarketState.NOT_STARTED && mode != null && !mode.isBlank()) {
+            GameMode target = GameMode.of(mode);
+            if (target != GameMode.of(gameState.getGameMode())) {
+                gameState.setGameMode(target.name());
+                userGameStateMapper.updateById(gameState);
+                // 纪元排期与剧本日都是按年长派生的，改了 game_mode 必须同事务重排这两张表。
+                // 漏掉这一步的后果（2026-12-06 实测到）：快速档带着 1–72 天的标准排期在第 36 天
+                // 收官，后半段纪元与落在 37 天以后的剧本日永远不发生；而引擎算漂移走
+                // eraInstanceForDay(seed, day, mode)（快速日历），展示与剧本读落库排期——
+                // 两套纪元并存，玩家看到的就是"通知写着股灾、盘面在走牛市"。
+                worldSeeder.reseedSchedule(userId, gameState.getWorldSeed(), target);
+            }
         }
         switch (state) {
             case NOT_STARTED:

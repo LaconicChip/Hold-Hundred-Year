@@ -642,19 +642,38 @@ class DayOpenApplier {
                 -(0.008 + 0.012 * rng.nextDouble()), 1, PriceShock.Decay.ONCE));
     }
 
-    /** 强制钉板：sealed=direction、current=对应涨跌停价、sealTicksLeft=TOTAL_TICKS（封至收盘），
-     *  并回写 stock_state.current_price；停牌股冻结跳过。 */
+    /**
+     * 开盘钉板（一字板）：sealed=direction，<b>open=high=low=current</b> 全部贴到对应涨跌停价，
+     * sealTicksLeft=TOTAL_TICKS（封至收盘），四个价格一起回写 stock_state。停牌股冻结跳过。
+     *
+     * <p><b>为什么今开也必须跟着贴</b>（2026-12-06 修日K失真）：这个方法只在开盘管线的剧本钉板
+     * 阶段被调用（千股涨停/千股跌停/券商集体涨停/制裁闪崩/黑7月/算力过剩），语义就是
+     * "从集合竞价起全天封死"。原先只改 current_price，今开还停在隔夜跳空算出来的价位上，
+     * 落库的日K就成了 open≈昨收、close=涨停 的<b>大阳线</b>——现实里那一天是一根跳空的横线
+     * （一字板），既没有实体也没有下影。日K与分时都从 stock_state 取数，所以四个价必须同时写。
+     *
+     * <p>盘中才封住的板不走这里（{@link SealMachine#apply} 保留真实今开）——那才该画成
+     * 带实体的阳线；午间消息把板砸开由 {@code applyAfternoonGap} 负责，它明确不动今开，
+     * 于是"一字开盘、午后炸板"仍能画出上影线。
+     */
     private void forceSealStock(long userId, QuoteBoard board, long stockId, SealState direction) {
         Quote quote = board.quote(stockId);
         if (quote.isHalted()) {
             return;
         }
+        double pinned = direction == SealState.UP ? quote.limitUpPrice() : quote.limitDownPrice();
         quote.setSealed(direction);
-        quote.setCurrent(direction == SealState.UP ? quote.limitUpPrice() : quote.limitDownPrice());
+        quote.setOpen(pinned);
+        quote.setHigh(pinned);
+        quote.setLow(pinned);
+        quote.setCurrent(pinned);
         quote.setSealTicksLeft(GameConstants.TOTAL_TICKS);
         userStockStateMapper.update(null, new UpdateWrapper<UserStockState>()
                 .eq("user_id", userId)
                 .eq("stock_id", stockId)
+                .set("open_price", BigDecimal.valueOf(quote.getOpen()))
+                .set("high_price", BigDecimal.valueOf(quote.getHigh()))
+                .set("low_price", BigDecimal.valueOf(quote.getLow()))
                 .set("current_price", BigDecimal.valueOf(quote.getCurrent())));
     }
 }

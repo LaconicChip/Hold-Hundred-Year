@@ -52,7 +52,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EraSignalVisibilityTest {
 
     private static final int RUNS = 5;
-    private static final long[] WORLD_SEEDS = {20261020L, 20261021L, 20261022L, 20261023L, 20261024L};
+    // 前 5 个是标准档那把闸门的原班种子（RUNS=5，一个都不许换——换了就不是同一份标定可比）；
+    // 后 5 个只给快速档扩样本用（一局 36 天，5 局凑不出足够股票日）。
+    private static final long[] WORLD_SEEDS = {20261020L, 20261021L, 20261022L, 20261023L, 20261024L,
+            20261025L, 20261026L, 20261027L, 20261028L, 20261029L};
 
     /** 牛市基调纪元（市场 μ 明确为正，指数应向上）：券商起舞、杠杆疯牛。 */
     private static final Set<Integer> BULL_ERAS = Set.of(1, 2);
@@ -82,7 +85,34 @@ class EraSignalVisibilityTest {
             }
             accumulate(userId, pool);
         }
-        printAndAssert(pool);
+        printAndAssert(pool, 300, true);
+    }
+
+    /**
+     * 快速模式也要过同一条主线闸门（2026-12-06 新增）。
+     *
+     * <p>原先这条闸门只跑标准模式，结果快速模式（一年 12 天、纪元只有 2~5 天）的主题股
+     * 有没有跟上纪元，从来没有被测过——纪元排期一坏就是"36 天走不完 11 个纪元"，
+     * 玩家只能靠体感发现。闸门阈值沿用标准档：超额收益是相对当日指数的<b>日均</b>口径，
+     * 与一年多少天无关，短局不该自动放宽。
+     */
+    @Test
+    void quickModeEraThemesAreVisibleToo() {
+        Pool pool = new Pool();
+        // 快速模式一局只有 36 天，跑 10 局才凑到与标准档 5 局同量级的股票日样本
+        for (int run = 0; run < RUNS * 2; run++) {
+            long userId = worldSeeder.seedUser("era_sig_q" + run, "$2a$10$bcrypthash", GameMode.QUICK);
+            setWorldSeed(userId, WORLD_SEEDS[run]);
+            for (int day = 1; day <= GameMode.QUICK.totalDays(); day++) {
+                fastForwardService.skip(userId);
+            }
+            accumulate(userId, pool);
+        }
+        System.out.println("QUICK-POOL --------------------------------------------------");
+        // 快速档领涨组的股票日天生只有标准档的 1/6（纪元 2~5 天 × 点名板块就那么几个）。
+        // 实测 10 局约 70 个：按日 σ≈5% 算 SE≈0.6%，+2.7%/日 是 4.5σ 级别的结论，
+        // 足够下方向判断；这条守卫只防"拿十几个样本下结论"，不是显著性检验。
+        printAndAssert(pool, 60, false);
     }
 
     private void accumulate(long userId, Pool pool) {
@@ -156,7 +186,14 @@ class EraSignalVisibilityTest {
         }
     }
 
-    private void printAndAssert(Pool pool) {
+    /**
+     * @param minCount    样本下限（股票日数）。标准档 5 局约 3000 个有机股票日、快速档 10 局约
+     *                    1400 个，同一把尺子量不了两档——这只是"样本够不够下结论"的守卫，
+     *                    方向阈值（领涨跑赢 / 领跌跑输 / 差值）两档完全一致，不放宽。
+     * @param perEraSigns 是否逐纪元判符号。只有标准档的样本量撑得住（见方法末尾那段说明）；
+     *                    快速档改用聚合熊市基调判方向。
+     */
+    private void printAndAssert(Pool pool, int minCount, boolean perEraSigns) {
         System.out.println(String.format(
                 "ERA-POOL positive=%s (n=%d) negative=%s (n=%d) unlisted=%s (n=%d) spread=%s",
                 pct(pool.positive.mean()), pool.positive.count,
@@ -176,9 +213,9 @@ class EraSignalVisibilityTest {
         }
 
         // 主线方向：被纪元点名的领涨板块，平均每天要跑赢指数；领跌板块要跑输。
-        assertTrue(pool.positive.count > 300 && pool.negative.count > 300,
-                "the sample must cover enough stock-days, got positive=" + pool.positive.count
-                        + " negative=" + pool.negative.count);
+        assertTrue(pool.positive.count > minCount && pool.negative.count > minCount,
+                "the sample must cover enough stock-days (min " + minCount + "), got positive="
+                        + pool.positive.count + " negative=" + pool.negative.count);
         assertTrue(pool.positive.mean() > 0.003,
                 "named leaders must outrun the index, got " + pct(pool.positive.mean()));
         assertTrue(pool.negative.mean() < -0.006,
@@ -196,11 +233,19 @@ class EraSignalVisibilityTest {
         assertTrue(pool.structuralMarket.mean() > pool.bearMarket.mean(),
                 "structural bull eras (mu near zero) must not behave like bear eras, got "
                         + pct(pool.structuralMarket.mean()));
-        for (Integer eraIndex : MUST_BE_NEGATIVE) {
-            Stat stat = pool.byEra.get(eraIndex);
-            assertTrue(stat != null && stat.count > 0 && stat.mean() < 0.0,
-                    "era " + eraIndex + " must drift down, got "
-                            + (stat == null ? "no sample" : pct(stat.mean())));
+        // per-era 符号判断只在样本撑得住的标准档做（纪元 7/10/11 各 8~11 天 × 5 局）。
+        // 快速档一个纪元只有 3~5 天、10 局也就 20~30 个观测，日 σ 又是 8.3%（±20% 板），
+        // SE ≈ 1.5%：实测纪元 11 在两批种子上分别读成 +0.15% 与 −0.99%，都是与 0 不可区分
+        // 的噪声——拿它当闸门只会让人去扭 μ 迁就随机数。快速档改判聚合口径：
+        // 熊市基调聚合（n=206，SE≈0.6%）必须为负，加上面的领涨/领跌差与 spread，
+        // 这些在本样本量下是有意义的；逐纪元符号交给样本更足的标准档守。
+        if (perEraSigns) {
+            for (Integer eraIndex : MUST_BE_NEGATIVE) {
+                Stat stat = pool.byEra.get(eraIndex);
+                assertTrue(stat != null && stat.count > 0 && stat.mean() < 0.0,
+                        "era " + eraIndex + " must drift down, got "
+                                + (stat == null ? "no sample" : pct(stat.mean())));
+            }
         }
     }
 

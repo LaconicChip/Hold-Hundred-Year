@@ -71,6 +71,12 @@ public class ScriptDayScheduler {
     private static final int IPO_LIFECYCLE_TAIL = 4;
 
     /**
+     * 快速模式"十月再崩"的次数上限（标准模式仍是 2 次）：年 3 只有 12 天，
+     * 再崩排满 2 次就会把 ETF 托市 / 百元股大爆发挤出配额，见纪元 11 那段注释。
+     */
+    private static final int OCTOBER_CRASH_QUICK = 1;
+
+    /**
      * 妖股池：高 β（≥1.2）的那几只——连板、停牌潮与断魂刀都从这里掷。
      * 按 StockDefs 派生，不硬编码 id（改档案不用回来改这里）。
      */
@@ -199,9 +205,13 @@ public class ScriptDayScheduler {
                     params("targetStockId", TECH_STOCK_IDS.get(r.nextInt(TECH_STOCK_IDS.size())))));
         }
 
-        // 6. 黑7月崩盘（纪元10）：标准模式崩前半段、后半段阴跌；快速模式整个纪元都是窗口
+        // 6. 黑7月崩盘（纪元10）：标准模式崩前半段、后半段阴跌；快速模式整段都能崩，
+        //    但**末两格要留给"暴力反弹 + 月末反弹"**（2026-12-06）：反弹窗口是
+        //    [最后崩盘日+1, 纪元末日-1]，短局里崩盘日一旦铺到纪元末日，窗口恒为空，
+        //    快速模式就永远演不出"崩完之后那两天暴力反弹"——玩家说的"少一拍"。
         int len10 = era10.endDay() - era10.startDay() + 1;
-        int crashWindow = gameMode.isCrashWindowFullEra() ? len10 : (len10 + 1) / 2;
+        int crashWindow = gameMode.isCrashWindowFullEra()
+                ? Math.max(1, len10 - 2) : (len10 + 1) / 2;
         // 崩盘日只能落在窗口内：短纪元（快速模式实测只有 2~3 天）时按窗口容量夹逼
         int c = Math.min(2 + r.nextInt(2), crashWindow);
         Set<Integer> crashUsed = new HashSet<>();
@@ -368,7 +378,12 @@ public class ScriptDayScheduler {
             octLo = era11.startDay();
             octHi = finalDay - 1;
         }
-        int octoberCrashes = Math.min(2, availableDays(octLo, octHi, era11Used));
+        // 快速模式把"十月再崩"从 2 次降到 1 次（spec §4.4：短纪元装不下就少排）。
+        // 年 3 的 12 天要同时供纪元 9 的三拍、纪元 10 的"崩2+暴力反弹+月末反弹"、
+        // 纪元 11 的"再崩+ETF托市+政策底收官"。实测再崩留 2 次时，托市与再崩抢格子，
+        // 挤掉的是 HUNDRED_YUAN_BOOM（10 次→0 次）——那是拿一拍换两拍，不是更完整。
+        int octoberCap = mode == GameMode.QUICK ? OCTOBER_CRASH_QUICK : 2;
+        int octoberCrashes = Math.min(octoberCap, availableDays(octLo, octHi, era11Used));
         for (int i = 0; i < octoberCrashes; i++) {
             out.add(new ScriptDayInstance(pickDay(r, octLo, octHi, era11Used),
                     ScriptType.OCTOBER_CRASH, Map.of()));
@@ -377,6 +392,13 @@ public class ScriptDayScheduler {
         int etfLo = september == null ? era11.startDay() : september[0];
         int etfHi = september == null ? finalDay - 1 : Math.min(september[1], finalDay - 1);
         int etfDay = pickDayOrSkip(r, etfLo, etfHi, era11Used);
+        if (etfDay <= 0) {
+            // 短局兜底（2026-12-06）：快速模式的"9 月磨底"往往只有一格，而上面十月再崩退档时
+            // 会把整段（含那一格）当窗口抢走——托市这拍于是整类消失。允许它在全纪元
+            // （收官日除外）另找空格。标准模式几乎走不到这里（磨底段有好几天），
+            // 所以这条兜底不会改动标准档已标定好的落点分布。
+            etfDay = pickDayOrSkip(r, era11.startDay(), finalDay - 1, era11Used);
+        }
         if (etfDay > 0) {
             out.add(new ScriptDayInstance(etfDay, ScriptType.ETF_SUPPORT, Map.of()));
         }

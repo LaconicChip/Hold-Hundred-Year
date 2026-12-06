@@ -146,6 +146,42 @@ class EraSchedulerTest {
         }
     }
 
+    /**
+     * 快速模式年 3 四段的长度下限（2026-12-06）：2 / 3 / 4 / 3，正好等于一年 12 天。
+     * 配额对应名场面：纪元 9 三拍（天量成交 / 存储超级周期 / 百元股大爆发）要 3 天，
+     * 纪元 10 要"崩 2 天 + 暴力反弹 + 月末反弹"共 4 天，纪元 11 要"再崩 + ETF 托市 + 政策底收官"
+     * 共 3 天（快速模式再崩只排 1 次，见 ScriptDayScheduler.OCTOBER_CRASH_QUICK）。
+     * 代价：年 3 的纪元边界不再抖动（抖动仍留在年 1、年 2 与剧本日落点上）。
+     *
+     * <p>按档案下限 2 天排会挤掉两拍名场面：纪元 10 的"暴力反弹"窗口是
+     * {@code [最后崩盘日+1, 纪元末日-1]}，2 天时恒为空；纪元 11 要在 2 天里同时塞
+     * "十月再崩 + ETF 托市 + 收官政策底"，实测 {@code ETF_SUPPORT} 整类消失。
+     * 短局要"更完整"，这两段就不能真的只有两天。
+     */
+    @Test
+    void quickModeKeepsRoomForTheClosingSetPieces() {
+        for (long seed = 1; seed <= 1000; seed++) {
+            List<EraInstance> eras = scheduler.roll(seed, GameMode.QUICK);
+            EraInstance era9 = eras.get(8);
+            EraInstance era10 = eras.get(9);
+            EraInstance era11 = eras.get(10);
+            int len9 = era9.endDay() - era9.startDay() + 1;
+            int len10 = era10.endDay() - era10.startDay() + 1;
+            int len11 = era11.endDay() - era11.startDay() + 1;
+            assertTrue(len9 >= 3, "seed " + seed + " quick era 9 length " + len9
+                    + " cannot hold its three set pieces (百元股大爆发 first to be dropped)");
+            assertTrue(len10 >= 4, "seed " + seed + " quick era 10 length " + len10
+                    + " leaves no room for crash days plus the violent rebound");
+            assertTrue(len11 >= 3, "seed " + seed + " quick era 11 length " + len11
+                    + " leaves no room for the crash, the ETF rescue and the closing bottom");
+            assertEquals(36, era11.endDay(), "seed " + seed + " era 11 must end on the final day");
+            // 四段配额 2+3+4+3 = 12 正好一年，边界固定但次序不能乱
+            assertTrue(era9.startDay() >= 25 && era10.startDay() >= 27 && era11.startDay() >= 31,
+                    "seed " + seed + " quick year 3 mis-ordered: era9@" + era9.startDay()
+                            + " era10@" + era10.startDay() + " era11@" + era11.startDay());
+        }
+    }
+
     @Test
     void hundredSeedsYieldMostlyDistinctSchedules() {
         Set<List<EraInstance>> distinct = LongStream.rangeClosed(1, 100)

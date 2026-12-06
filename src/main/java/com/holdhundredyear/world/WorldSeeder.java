@@ -154,28 +154,7 @@ public class WorldSeeder {
             }
         }
 
-        // 排期按本局模式掷：快速模式纪元密度翻倍，但 11 个纪元仍按序全覆盖
-        List<EraScheduler.EraInstance> eras = new EraScheduler().roll(worldSeed, modeOf(userId));
-        for (EraScheduler.EraInstance era : eras) {
-            UserEra userEra = new UserEra();
-            userEra.setUserId(userId);
-            userEra.setEraIndex(era.eraIndex());
-            userEra.setEraCode(era.code().name());
-            userEra.setStartDay(era.startDay());
-            userEra.setEndDay(era.endDay());
-            userEra.setParamsJson(era.paramsJson());
-            userEraMapper.insert(userEra);
-        }
-
-        for (ScriptDayScheduler.ScriptDayInstance scriptDay
-                : new ScriptDayScheduler().roll(worldSeed, eras, modeOf(userId))) {
-            UserScriptDay userScriptDay = new UserScriptDay();
-            userScriptDay.setUserId(userId);
-            userScriptDay.setGameDay(scriptDay.gameDay());
-            userScriptDay.setScriptType(scriptDay.type().name());
-            userScriptDay.setParamsJson(scriptDay.paramsJson());
-            userScriptDayMapper.insert(userScriptDay);
-        }
+        reseedSchedule(userId, worldSeed, modeOf(userId));
 
         UserDailySnapshot snapshot = new UserDailySnapshot();
         snapshot.setUserId(userId);
@@ -188,6 +167,51 @@ public class WorldSeeder {
         snapshot.setIndexValue(1000.0);
         snapshot.setNpcAssetsJson(npcAssetsJson());
         userDailySnapshotMapper.insert(snapshot);
+    }
+
+    /**
+     * 按本局模式重排「纪元 + 剧本日」并落库：先删后插，幂等。
+     *
+     * <p>这两张表都是按年长掷出来的（{@link EraScheduler#roll(long, GameMode)} 与
+     * {@link ScriptDayScheduler#roll(long, List, GameMode)}），所以<strong>任何改 {@code game_mode}
+     * 的地方都必须连着它们一起改</strong>。只写 {@code game_mode} 的后果（2026-12-06 实测）：
+     * 快速档带着 1–72 天的标准排期在第 36 天收官——后半段纪元根本没演过，落在 37 天以后的剧本日
+     * 永远不发生；而引擎算漂移走 {@code eraInstanceForDay(seed, day, mode)}（按快速日历重掷），
+     * 展示与剧本读的是落库的标准排期，两套纪元并存，玩家看到的就是"通知写着股灾、盘面在走牛市"、
+     * 纪元主题股不跟纪元。
+     *
+     * <p>随机数只由 {@code worldSeed} 决定，重掷与首次播种的消费序列一致，所以同种子内
+     * 已经发生过的事情不会变味——但仅限<strong>未开盘</strong>时使用（调用方负责把闸门守住）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void reseedSchedule(long userId, long worldSeed, GameMode mode) {
+        GameMode target = mode == null ? GameMode.STANDARD : mode;
+
+        userEraMapper.delete(new LambdaQueryWrapper<UserEra>().eq(UserEra::getUserId, userId));
+        userScriptDayMapper.delete(new LambdaQueryWrapper<UserScriptDay>()
+                .eq(UserScriptDay::getUserId, userId));
+
+        List<EraScheduler.EraInstance> eras = new EraScheduler().roll(worldSeed, target);
+        for (EraScheduler.EraInstance era : eras) {
+            UserEra userEra = new UserEra();
+            userEra.setUserId(userId);
+            userEra.setEraIndex(era.eraIndex());
+            userEra.setEraCode(era.code().name());
+            userEra.setStartDay(era.startDay());
+            userEra.setEndDay(era.endDay());
+            userEra.setParamsJson(era.paramsJson());
+            userEraMapper.insert(userEra);
+        }
+
+        for (ScriptDayScheduler.ScriptDayInstance scriptDay
+                : new ScriptDayScheduler().roll(worldSeed, eras, target)) {
+            UserScriptDay userScriptDay = new UserScriptDay();
+            userScriptDay.setUserId(userId);
+            userScriptDay.setGameDay(scriptDay.gameDay());
+            userScriptDay.setScriptType(scriptDay.type().name());
+            userScriptDay.setParamsJson(scriptDay.paramsJson());
+            userScriptDayMapper.insert(userScriptDay);
+        }
     }
 
     /**

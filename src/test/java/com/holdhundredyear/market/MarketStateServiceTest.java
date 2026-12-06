@@ -24,6 +24,7 @@ import com.holdhundredyear.market.mapper.UserScriptDayMapper;
 import com.holdhundredyear.market.mapper.UserStockStateMapper;
 import com.holdhundredyear.market.quote.Quote;
 import com.holdhundredyear.market.quote.QuoteBoard;
+import com.holdhundredyear.world.EraScheduler;
 import com.holdhundredyear.world.WorldRandom;
 import com.holdhundredyear.world.WorldSeeder;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -366,9 +367,24 @@ class MarketStateServiceTest {
         for (Quote q : sealed) {
             assertEquals(q.limitUpPrice(), q.getCurrent(), 1e-9, "stock " + q.getStockId());
             assertEquals(GameConstants.TOTAL_TICKS, q.getSealTicksLeft(), "stock " + q.getStockId());
+            UserStockState pinned = stockState(userId, q.getStockId());
             assertEquals(0, BigDecimal.valueOf(q.limitUpPrice())
-                    .compareTo(stockState(userId, q.getStockId()).getCurrentPrice()),
+                    .compareTo(pinned.getCurrentPrice()),
                     "stock " + q.getStockId() + " current_price must persist the forced seal");
+            // 一字板：开盘就钉死到收盘的那一天，日K必须是一根跳空的横线（open=high=low=close）。
+            // 只改 current_price 的话今开留在隔夜跳空价位，落库就成了"低开高走的大阳线"——
+            // 现实里根本没有这段实体（2026-12-06 用户指出的日K失真）。
+            assertEquals(q.limitUpPrice(), q.getOpen(), 1e-9,
+                    "stock " + q.getStockId() + " open must sit on the board (一字板 not 大阳线)");
+            assertEquals(q.limitUpPrice(), q.getHigh(), 1e-9, "stock " + q.getStockId() + " high");
+            assertEquals(q.limitUpPrice(), q.getLow(), 1e-9,
+                    "stock " + q.getStockId() + " low must not keep the gap open (no lower shadow)");
+            assertEquals(0, BigDecimal.valueOf(q.limitUpPrice()).compareTo(pinned.getOpenPrice()),
+                    "stock " + q.getStockId() + " open_price must persist the one-word board");
+            assertEquals(0, pinned.getOpenPrice().compareTo(pinned.getLowPrice()),
+                    "stock " + q.getStockId() + " persisted open/high/low/close must all be the board price");
+            assertEquals(0, pinned.getHighPrice().compareTo(pinned.getCurrentPrice()),
+                    "stock " + q.getStockId() + " persisted high must be the board price");
         }
         for (Quote q : board.getQuotes().values()) {
             if (q.getSealed() != SealState.UP) {
@@ -760,6 +776,59 @@ class MarketStateServiceTest {
                 "era span must match the seeded user_era row");
         assertTrue(board.getCurrentEra().endDay() <= GameMode.QUICK.totalDays(),
                 "a standard-calendar era would reach past the quick horizon: " + board.getCurrentEra().endDay());
+    }
+
+    /**
+     * 未开盘就地换模式（2026-12-05 功能）必须连按模式派生的排期一起重排。
+     *
+     * <p>只改 {@code game_mode} 是不够的：{@code user_era} 与 {@code user_script_day} 都是按年长
+     * 掷出来的。留着标准排期的快速档会在第 36 天收官时只走完前几个纪元（玩家："根本跑不完纪元"），
+     * 而引擎算漂移走的是 {@code eraInstanceForDay(seed, day, mode)}（按快速日历重掷），
+     * 展示与剧本读的是落库的标准排期——两套纪元并存，正是"通知说股灾、盘面在走牛市"
+     * 与"纪元主题股不跟纪元"的成因。
+     */
+    @Test
+    void inPlaceModeSwitchBeforeFirstOpenReDerivesEraAndScriptDaySchedule() {
+        long userId = worldSeeder.seedUser("mkt_modeswitch", "$2a$10$bcrypthash", GameMode.STANDARD);
+
+        QuoteBoard opened = marketStateService.startDay(userId, GameMode.QUICK.name());
+        int horizon = GameMode.QUICK.totalDays();
+
+        UserGameState after = gameState(userId);
+        assertEquals(GameMode.QUICK.name(), after.getGameMode(), "mode must switch in place");
+
+        List<UserEra> rows = new ArrayList<>(userEraMapper.selectList(new LambdaQueryWrapper<UserEra>()
+                .eq(UserEra::getUserId, userId)));
+        rows.sort((a, b) -> Integer.compare(a.getEraIndex(), b.getEraIndex()));
+        assertEquals(11, rows.size(), "quick mode keeps all 11 eras");
+        assertEquals(1, rows.get(0).getStartDay().intValue());
+        assertEquals(horizon, rows.get(10).getEndDay().intValue(),
+                "era 11 must end on the quick horizon (was the standard calendar left in place?)");
+
+        List<EraScheduler.EraInstance> expected =
+                new EraScheduler().roll(after.getWorldSeed(), GameMode.QUICK);
+        for (int i = 0; i < 11; i++) {
+            UserEra row = rows.get(i);
+            assertEquals(expected.get(i).startDay(), row.getStartDay().intValue(),
+                    "era " + (i + 1) + " start day must follow the quick schedule");
+            assertEquals(expected.get(i).endDay(), row.getEndDay().intValue(),
+                    "era " + (i + 1) + " end day must follow the quick schedule");
+            assertTrue(row.getEndDay() - row.getStartDay() + 1 >= GameMode.QUICK.getMinEraLen(),
+                    "era " + (i + 1) + " too short: " + row.getStartDay() + ".." + row.getEndDay());
+        }
+
+        // 剧本日留在标准日历上就等于永远不发生（36 天之外）
+        List<UserScriptDay> scriptDays = userScriptDayMapper.selectList(new LambdaQueryWrapper<UserScriptDay>()
+                .eq(UserScriptDay::getUserId, userId));
+        assertFalse(scriptDays.isEmpty(), "quick mode still runs the full script-day set");
+        for (UserScriptDay d : scriptDays) {
+            assertTrue(d.getGameDay() <= horizon,
+                    "script day " + d.getGameDay() + " (" + d.getScriptType() + ") sits past the quick horizon");
+        }
+
+        // 引擎当日纪元必须与落库排期同源（这两套一旦分叉，主题股就不再跟纪元）
+        assertEquals(rows.get(0).getEndDay().intValue(), opened.getCurrentEra().endDay(),
+                "board era must agree with the re-derived user_era row");
     }
 
     private UserGameState gameState(long userId) {

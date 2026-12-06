@@ -49,11 +49,42 @@ public class EraScheduler {
     private static final int CRASH_CHAIN_MIN_ERA_LEN = 4;
 
     /**
-     * 纪元 11（二次探底·政策底）在标准模式下的长度下限 = 4 天：它要装下"9 月磨底 / 10 月再崩 ×2 /
+     * 纪元 11（二次探底·政策底）的长度下限：它要装下"9 月磨底 / 10 月再崩 ×2 /
      * 11 月政策底"三段，末段还压着收官日；压到 3 天就只剩一次再崩，政策底成了空中楼阁。
-     * 快速模式按档案自己的最短纪元长度（2 天）走，不额外抬。
+     * 标准模式 4 天；快速模式见 {@link #QUICK_POLICY_BOTTOM_MIN_ERA_LEN}（同样是 4 天，
+     * 2~3 天时"十月再崩 + ETF 托市 + 收官政策底"抢不到格子，实测整类丢掉 ETF_SUPPORT）。
      */
     private static final int POLICY_BOTTOM_MIN_ERA_LEN = 4;
+
+    /**
+     * 快速模式下纪元 11 的下限 = 3 天。
+     *
+     * <p>2 天装不下收尾戏（"十月再崩 + ETF 托市 + 收官政策底"抢格子，实测 {@code ETF_SUPPORT}
+     * 整类消失）。3 天配"<b>快速模式十月再崩只排 1 次</b>"（见
+     * {@code ScriptDayScheduler.OCTOBER_CRASH_QUICK}）刚好排满：再崩 1 天 + ETF 托市 1 天 +
+     * 政策底收官 1 天。
+     *
+     * <p>为什么不是 4 天：年 3 只有 12 天，四段要同时供纪元 8（2 天）、纪元 9（3 天，
+     * 天量成交/存储超级周期/百元股大爆发三拍）、纪元 10（4 天，崩 2 天 + 暴力反弹 + 月末反弹）、
+     * 纪元 11。给纪元 11 留 4 天就只剩 3 天给纪元 9，实测换来换去——
+     * {@code HUNDRED_YUAN_BOOM} 从 10 次掉到 0 次，等于用一拍换两拍。
+     */
+    private static final int QUICK_POLICY_BOTTOM_MIN_ERA_LEN = 3;
+
+    /**
+     * 快速模式下纪元 9（天量成交）的下限 = 3 天：它有三拍名场面（天量成交 / 存储超级周期 /
+     * 百元股大爆发），2 天必然挤掉最后一拍。
+     */
+    private static final int QUICK_HOT_ERA_MIN_ERA_LEN = 3;
+
+    /**
+     * 快速模式下纪元 10（抱团瓦解 / 黑7月）的下限 = 4 天。
+     *
+     * <p>2 天时崩盘与反弹抢不到格子（见 {@code ScriptDayScheduler} 的窗口预留：末两格留给
+     * 暴力反弹 + 月末反弹），3 天时预留完只剩 1 格、崩盘周就变成"崩一天"。4 天才是
+     * "崩 2 天 → 暴力反弹 → 月末反弹"这条短局戏的最小尺寸。
+     */
+    private static final int QUICK_CRASH_ERA_MIN_ERA_LEN = 4;
 
     /** 本局掷出的一段：占比（已归一）+ 该段市场 μ + 该段板块系数。 */
     public record Segment(double share, double muMkt, Map<String, Double> sectorCoefs) {
@@ -164,9 +195,14 @@ public class EraScheduler {
         // 每段的长度下限：年1 第三段（纪元3）要装下三天连戏，单独抬高
         int[] y1Min = {minEraLen, minEraLen, CRASH_CHAIN_MIN_ERA_LEN, minEraLen};
         int[] y2Min = {minEraLen, minEraLen, minEraLen};
-        // 年3 末段（纪元 11）标准模式要装下三段 μ + 收官日，单独抬到 4 天
-        int era11Min = gameMode == GameMode.STANDARD ? POLICY_BOTTOM_MIN_ERA_LEN : minEraLen;
-        int[] y3Min = {minEraLen, minEraLen, minEraLen, era11Min};
+        // 年3 的第 3、4 段（纪元 10 崩盘周、纪元 11 政策底）要装下自己的连戏，
+        // 快速模式一年只有 12 天，按档案下限 2 天会把"暴力反弹 / ETF 托市"两拍直接挤没
+        int era9Min = gameMode == GameMode.STANDARD ? minEraLen : QUICK_HOT_ERA_MIN_ERA_LEN;
+        int era10Min = gameMode == GameMode.STANDARD ? minEraLen : QUICK_CRASH_ERA_MIN_ERA_LEN;
+        int era11Min = gameMode == GameMode.STANDARD
+                ? POLICY_BOTTOM_MIN_ERA_LEN : QUICK_POLICY_BOTTOM_MIN_ERA_LEN;
+        // 快速模式年 3 = 2+3+4+3 = 12，正好一年；四段各自的名场面配额都保住
+        int[] y3Min = {minEraLen, era9Min, era10Min, era11Min};
         int[] y1 = clampBoundaries(year1Start, year1End, y1Min,
                 scale(11 + r.nextInt(7) - 3, gameMode),
                 scale(21 + r.nextInt(5) - 2, gameMode),

@@ -191,7 +191,8 @@ public class WorldTickService {
                         + marketShock * def.policyBeta()
                         + board.getShocks().consumeStock(q.getStockId())
                         + sealMachine.magnetDrift(q)
-                        + EraTilt.extraDrift(era.eraIndex(), eraProgress, def, crowding);
+                        // 传进本段点名的板块系数：倾斜与纪元意图反向时让位（见 EraTilt.extraDrift）
+                        + EraTilt.extraDrift(era.eraIndex(), eraProgress, def, crowding, sectorCoefs);
                 double newPrice = Math.max(q.limitDownPrice(),
                         Math.min(q.limitUpPrice(), Quote.round2(prev * (1 + r))));
                 q.setCurrent(newPrice);

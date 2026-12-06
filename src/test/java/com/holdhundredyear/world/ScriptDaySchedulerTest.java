@@ -93,6 +93,37 @@ class ScriptDaySchedulerTest {
      * 妖股三幕（spec §4.4）：股灾首日之前 3 天连板、崩盘当天集体停牌、救市后 1~2 天断魂刀。
      * 名单前后一致、都取自高 β 池、日期不许越界到第 1 天之前或收官日之后。
      */
+    /**
+     * 快速模式的名场面不能因为纪元变短就整类消失（2026-12-06）。
+     *
+     * <p>实测按旧的 2 天下限排期时，36 天的快速局里 {@code VIOLENT_REBOUND}（黑7月的暴力反弹）
+     * 与 {@code ETF_SUPPORT}（政策底前的 ETF 托市）两类剧本一天都没有——短局少了两拍最抓人的
+     * 转折，玩家说的"跑不完纪元/体验不完整"就是这个。纪元 10/11 的下限抬到 3 天后必须都在。
+     */
+    @Test
+    void quickModeStillStagesTheReboundAndTheEtfRescue() {
+        for (long seed = 1; seed <= MAX_SEED; seed++) {
+            List<EraInstance> eras = eraScheduler.roll(seed, GameMode.QUICK);
+            List<ScriptDayInstance> days = scheduler.roll(seed, eras, GameMode.QUICK);
+            for (ScriptDayInstance day : days) {
+                assertTrue(day.gameDay() >= 1 && day.gameDay() <= GameMode.QUICK.totalDays(),
+                        "seed " + seed + " quick script day " + day.gameDay()
+                                + " (" + day.type() + ") is past the 36-day horizon");
+            }
+            assertTrue(hasType(days, ScriptType.VIOLENT_REBOUND),
+                    "seed " + seed + " quick mode lost the violent rebound of 黑7月");
+            assertTrue(hasType(days, ScriptType.ETF_SUPPORT),
+                    "seed " + seed + " quick mode lost the ETF rescue ahead of the policy bottom");
+            // 纪元 9 的三拍也必须齐：把纪元 10/11 抬到 4+4 天时，被挤掉的正是这一拍（10→0 次）。
+            assertTrue(hasType(days, ScriptType.HUNDRED_YUAN_BOOM),
+                    "seed " + seed + " quick mode lost the hundred-yuan boom of 天量成交");
+        }
+    }
+
+    private static boolean hasType(List<ScriptDayInstance> days, ScriptType type) {
+        return days.stream().anyMatch((d) -> d.type() == type);
+    }
+
     @Test
     void hotStreakStopsOnCrashDayAndHaltsTheSameStocks() {
         for (GameMode mode : GameMode.values()) {
@@ -554,10 +585,30 @@ class ScriptDaySchedulerTest {
         }
     }
 
+    /**
+     * 标准模式才要求"三天连崩一定出现"（2026-12-06 从快速模式那条测试挪过来）。
+     *
+     * <p>快速模式年 3 只有 12 天，纪元 10 的下限 4 天里"崩 2 天 + 暴力反弹 + 月末反弹"已经排满，
+     * 再要塞下第三天崩盘就只能牺牲反弹那一拍。短局优先保住转折，连崩三天的完整还原交给标准模式
+     * （那里纪元 10 有 8~11 天，窗口取前半段也够）。
+     */
+    @Test
+    void standardModeStillGetsAThreeDayCrashWeek() {
+        int threeDayCrashes = 0;
+        for (long seed = 1; seed <= 500; seed++) {
+            List<EraInstance> eras = eraScheduler.roll(seed, GameMode.STANDARD);
+            List<ScriptDayInstance> days = scheduler.roll(seed, eras, GameMode.STANDARD);
+            if (ofType(days, ScriptType.CRASH_WEEK).size() == 3) {
+                threeDayCrashes++;
+            }
+        }
+        assertTrue(threeDayCrashes > 0,
+                "a rolled 3-day crash week must land when the era can hold it, never be clipped away");
+    }
+
     @Test
     void quickModeCrashWeekFillsTheWholeEraInsteadOfOneDay() {
-        // 快速模式纪元10 实测只有 2~3 天：窗口若仍取前半段，黑7月会退化成一天。
-        int threeDayCrashes = 0;
+        // 快速模式纪元 10 只有 4 天：窗口若仍取前半段，黑7月会退化成一天。
         for (long seed = 1; seed <= 500; seed++) {
             List<EraInstance> eras = eraScheduler.roll(seed, GameMode.QUICK);
             EraInstance era10 = eras.get(9);
@@ -572,13 +623,13 @@ class ScriptDaySchedulerTest {
                 assertTrue(crash.gameDay() >= era10.startDay() && crash.gameDay() <= era10.endDay(),
                         "seed " + seed + " CRASH_WEEK day " + crash.gameDay() + " outside era10 ["
                                 + era10.startDay() + "," + era10.endDay() + "]");
-            }
-            if (crashes.size() == 3) {
-                threeDayCrashes++;
+                // 末两格是留给反弹的：崩盘日铺到纪元末日，反弹窗口 [最后崩盘+1, 末日-1] 就恒为空
+                assertTrue(crash.gameDay() <= era10.endDay() - 2,
+                        "seed " + seed + " CRASH_WEEK day " + crash.gameDay()
+                                + " sits on the rebound reserve of era10 ["
+                                + era10.startDay() + "," + era10.endDay() + "]");
             }
         }
-        assertTrue(threeDayCrashes > 0,
-                "a rolled 3-day crash week must land when the era can hold it, never be clipped away");
     }
 
     @Test
