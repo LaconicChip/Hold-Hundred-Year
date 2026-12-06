@@ -501,7 +501,9 @@ watch(stockId, async () => {
     bottom: 0;
     top: auto;
     z-index: 900;
-    max-height: 38vh;
+    /* 38vh 装不下新版抽屉（描边大框 + 大红按钮，内容约 300px），提到 46vh；
+       上面仍有约一半屏幕留给 K 线/分时。宽屏不走这条规则。 */
+    max-height: 46vh;
     overflow-y: auto;
     background: var(--paper);
     border-top: var(--border);

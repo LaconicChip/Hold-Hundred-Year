@@ -21,7 +21,8 @@
 
     <!-- 左右两栏（参照东方财富）：左边操作，右边数据，互不抢宽度 -->
     <div class="trade-body">
-      <div class="trade-left">
+      <!-- side 类只给窄屏的 − / + 上色用，宽屏没有对应规则，渲染不变 -->
+      <div class="trade-left" :class="side">
         <div v-if="mode === 'limit'" class="field">
           <span class="field-lab">委托价</span>
           <button class="step" @click="stepPrice(-1)">−</button>
@@ -52,8 +53,11 @@
 
       <!-- 右栏数据：涨跌停（限价时才有意义）/ 可买可卖 / 可用资金 / 冻结或预计 -->
       <div class="trade-right">
-        <span class="lim up">{{ limitLabel }}涨停 <b class="num">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b></span>
-        <span class="lim down">{{ limitLabel }}跌停 <b class="num">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b></span>
+        <!-- 涨跌停叫法两端分开：宽屏沿用原来的短标签（涨停 / 明涨停），
+             窄屏按参考图写全（今日涨停 / 明日涨停）。lab-n 在宽屏是 display:none，
+             两个 span 之间不留空白，所以宽屏渲染与改前逐字一致。 -->
+        <span class="lim up"><span class="lab-n">{{ useNext ? '明日涨停' : '今日涨停' }}</span><span class="lab-w">{{ limitLabel }}涨停</span> <b class="num" :class="{ 'no-val': !(effLimitUp > 0) }">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b></span>
+        <span class="lim down"><span class="lab-n">{{ useNext ? '明日跌停' : '今日跌停' }}</span><span class="lab-w">{{ limitLabel }}跌停</span> <b class="num" :class="{ 'no-val': !(effLimitDown > 0) }">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b></span>
         <span class="lim">{{ side === 'buy' ? '可买' : '可卖' }} <b class="num">{{ side === 'buy' ? maxBuy : maxSell }}</b> 股</span>
         <span class="lim">可用 <b class="num">{{ fmtMoney(availCash) }}</b></span>
         <span class="lim">{{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}
@@ -437,6 +441,7 @@ onUnmounted(() => {
 .field-input::-webkit-inner-spin-button,
 .field-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 /* 右栏每行数据 */
+.lab-n { display: none; }   /* 窄屏专用标签，宽屏不占位也不留空白 */
 .lim { color: var(--ink-2); white-space: nowrap; }
 .lim.up { color: var(--up); }
 .lim.down { color: var(--down); }
@@ -518,9 +523,87 @@ onUnmounted(() => {
   font-family: var(--font-body);
 }
 .order-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 窄屏（手机竖屏）抽屉版式：照东方财富那张图重排——
+   左栏「描边大框 − 数字 +」+ 仓位快捷键 + 一块大红按钮，
+   右栏「今日涨停 / 今日跌停」描边小片 + 可买 / 可用 / 合计。
+   下面全部规则只活在 1100px 以下；宽屏走文件上半部分那套，两端互不影响。
+   断点值必须与 StockDetail.vue 里 .detail-side 变抽屉的断点一致。 */
 @media (max-width: 1100px) {
-  /* 抽屉里：去掉卡片外框，但留一点左右边距，否则 + 按钮贴着屏幕边 */
-  .trade-card { padding: 0 var(--sp-2); }
+  /* 抽屉里去掉卡片外框，左右各留一点，否则 + 按钮贴着屏幕边 */
+  .trade-card { padding: 0 var(--sp-1); }
   .tt-close { display: inline-block; }
+  /* 可用资金挪进右栏了，顶部这行别再重复一遍 */
+  .tt-cash { display: none; }
+  .tt-price { font-size: var(--fs-lg); }
+  .tt-pct { font-size: var(--fs-base); }
+
+  /* 买卖 / 市价限价：拇指够得着的尺寸 */
+  .side-tab { font-size: var(--fs-md); padding: 7px 0; }
+  .mode-tab { padding: 6px 12px; font-size: var(--fs-base); }
+
+  .trade-body {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 10px;
+    align-items: stretch;
+  }
+  .trade-left { gap: 8px; }
+
+  /* 委托价 / 数量：边框落在整框上，− 与 + 顶到两端，标签缩到框内左上角 */
+  .field {
+    position: relative;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 0;
+    min-height: 48px;
+    padding: 13px 2px 3px;
+    border: var(--border-thin);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+  .field-lab {
+    position: absolute;
+    left: 9px;
+    top: 3px;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+  .step {
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    font-size: 22px;
+    font-weight: 800;
+    padding: 6px 0;
+  }
+  .step:active { background: var(--paper-deep); }
+  .trade-left.buy .step { color: var(--up); }
+  .trade-left.sell .step { color: var(--down); }
+  .field-input { border: 0; background: transparent; padding: 0; font-size: var(--fs-xl); }
+
+  /* 仓位快捷键 */
+  .quick-row { gap: 6px; }
+  .quick { padding: 7px 0; font-size: var(--fs-base); }
+  .quick:active { background: var(--paper-deep); }
+
+  /* 那块大按钮 */
+  .trade-btn { font-size: var(--fs-lg); font-weight: 800; padding: 12px 18px; }
+
+  /* 右栏：涨跌停是描边小片（标签灰、数字着色），其余几行是 标签 + 数字 */
+  .trade-right { gap: 7px; font-size: var(--fs-xs); line-height: 1.3; padding-top: 2px; }
+  .lab-n { display: inline; }
+  .lab-w { display: none; }
+  .lim { white-space: normal; }
+  .lim b { font-size: var(--fs-base); }
+  .lim.up, .lim.down {
+    border: var(--border-thin);
+    border-radius: var(--radius-sm);
+    padding: 4px 7px;
+    color: var(--ink-2);
+  }
+  .lim.up b { color: var(--up); }
+  .lim.down b { color: var(--down); }
+  /* 没值时的「—」是缺数据，不是涨也不是跌，别给它涂红绿 */
+  .lim.up b.no-val, .lim.down b.no-val { color: var(--ink-3); }
+
+  .reason { font-size: var(--fs-xs); line-height: 1.4; }
 }
 </style>
