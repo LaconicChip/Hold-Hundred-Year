@@ -38,6 +38,20 @@
         <span class="mode-hint">{{ modeHint }}</span>
       </div>
 
+      <!-- 本单适用的那块板：盘中与午休是今日的，收盘后是明日的预测板。
+           只有「一键填」按钮而看不到数字，玩家就没法判断委托价离板多远。 -->
+      <div class="lim-row">
+        <template v-if="hasBoards">
+          <span class="lim-chip up">{{ useNext ? '明日涨停' : '今日涨停' }}
+            <b class="num" :class="{ 'no-val': !(effLimitUp > 0) }">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b>
+          </span>
+          <span class="lim-chip down">{{ useNext ? '明日跌停' : '今日跌停' }}
+            <b class="num" :class="{ 'no-val': !(effLimitDown > 0) }">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b>
+          </span>
+        </template>
+        <span v-else class="lim-note">本品种无涨跌停</span>
+      </div>
+
       <!-- 委托价：右侧一键填涨停 / 现价 / 跌停（收盘后那两枚换成本局预测的明日板） -->
       <div v-if="mode === 'limit'" class="field">
         <label class="field-lab">委托价</label>
@@ -87,18 +101,18 @@
       <!-- 费用明细：限价按委托价算，市价按现价算；卖出多一行印花税 -->
       <dl class="kv fee">
         <dt>{{ mode === 'limit' ? '委托金额' : '预估金额' }}</dt>
-        <dd>{{ fmtMoney(activeAmount) }}</dd>
+        <dd>{{ feeText(activeAmount) }}</dd>
         <dt>预估佣金</dt>
-        <dd>{{ fmtMoney(activeCommission) }}</dd>
+        <dd>{{ feeText(activeCommission) }}</dd>
         <template v-if="side === 'sell'">
           <dt>预估印花税</dt>
-          <dd>{{ fmtMoney(activeTax) }}</dd>
+          <dd>{{ feeText(activeTax) }}</dd>
           <dt class="fee-total">预计到账</dt>
-          <dd class="fee-total down">{{ fmtMoney(activeTotal) }}</dd>
+          <dd class="fee-total down">{{ feeText(activeTotal) }}</dd>
         </template>
         <template v-else>
           <dt class="fee-total">{{ mode === 'limit' ? '冻结资金' : '合计支出' }}</dt>
-          <dd class="fee-total up">{{ fmtMoney(activeTotal) }}</dd>
+          <dd class="fee-total up">{{ feeText(activeTotal) }}</dd>
         </template>
       </dl>
 
@@ -186,12 +200,15 @@
       <div class="trade-right">
         <!-- 标签跟着板走：盘中与午休是今日的板，收盘后挂的是隔夜单、那是明日的板。
              只写「涨停」会把明日的数说成今日的，玩家据此挂单会误判。 -->
-        <span class="lim up">{{ useNext ? '明日涨停' : '今日涨停' }} <b class="num" :class="{ 'no-val': !(effLimitUp > 0) }">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b></span>
-        <span class="lim down">{{ useNext ? '明日跌停' : '今日跌停' }} <b class="num" :class="{ 'no-val': !(effLimitDown > 0) }">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b></span>
+        <template v-if="hasBoards">
+          <span class="lim up">{{ useNext ? '明日涨停' : '今日涨停' }} <b class="num" :class="{ 'no-val': !(effLimitUp > 0) }">{{ effLimitUp > 0 ? fmtPrice(effLimitUp, digits) : '—' }}</b></span>
+          <span class="lim down">{{ useNext ? '明日跌停' : '今日跌停' }} <b class="num" :class="{ 'no-val': !(effLimitDown > 0) }">{{ effLimitDown > 0 ? fmtPrice(effLimitDown, digits) : '—' }}</b></span>
+        </template>
+        <span v-else class="lim">本品种无涨跌停</span>
         <span class="lim">{{ side === 'buy' ? '可买' : '可卖' }} <b class="num">{{ side === 'buy' ? maxBuy : maxSell }}</b> 股</span>
         <span class="lim">可用 <b class="num">{{ fmtMoney(availCash) }}</b></span>
         <span class="lim">{{ mode === 'limit' ? (side === 'buy' ? '冻结' : '预计') : '合计' }}
-          <b class="num">{{ fmtMoney(activeTotal) }}</b></span>
+          <b class="num">{{ hasQty ? fmtMoney(activeTotal) : '' }}</b></span>
       </div>
     </div>
 
@@ -333,6 +350,8 @@ const phase = computed(() => {
 const useNext = computed(() => phase.value === 'closed')
 const effLimitUp = computed(() => (useNext.value ? props.nextLimitUp : props.limitUp))
 const effLimitDown = computed(() => (useNext.value ? props.nextLimitDown : props.limitDown))
+// ETF 无涨跌停（接口把 limitUp/limitDown 下发成 0）：两端都别摆两枚「—」，直接说明白
+const hasBoards = computed(() => props.limitUp > 0 || props.nextLimitUp > 0)
 
 // 市价/限价右侧那句说明（宽屏）：午休与盘中都说"收盘作废"，只有隔夜才说明日校验
 const modeHint = computed(() => {
@@ -356,6 +375,16 @@ const activeTotal = computed(() =>
     ? +(activeAmount.value + activeCommission.value).toFixed(2)
     : +(activeAmount.value - activeCommission.value - activeTax.value).toFixed(2)
 )
+
+/**
+ * 数量还没填（或填 0）时，费用几行一律留白。
+ * 按 0 股算出来的数是"佣金最低 5 元"这条规则的副产物：买入显示冻结 5.00、
+ * 卖出显示预计到账 -5.00，玩家会读成"单子还没下就先亏五块"。
+ */
+const hasQty = computed(() => Number(qty.value) > 0)
+function feeText(v) {
+  return hasQty.value ? fmtMoney(v) : ''
+}
 
 const maxBuy = computed(() => {
   const p = basePrice.value
@@ -599,6 +628,24 @@ onUnmounted(() => {
   font-size: var(--fs-xs);
   color: var(--ink-2);
 }
+
+/* 本单适用的那块板的具体数字；无涨跌停的品种（ETF）改说一句说明，不摆两枚「—」 */
+.trade-wide .lim-row { display: flex; align-items: center; gap: 6px; }
+.trade-wide .lim-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.trade-wide .lim-chip b { font-size: var(--fs-base); font-weight: 700; }
+.trade-wide .lim-chip.up b { color: var(--up); }
+.trade-wide .lim-chip.down b { color: var(--down); }
+.trade-wide .lim-chip b.no-val { color: var(--ink-3); }
+.trade-wide .lim-note { font-size: var(--fs-xs); color: var(--ink-2); }
 
 /* 字段行：标签 + 输入 + 提示，同一套栅格 */
 .trade-wide .field {

@@ -431,7 +431,8 @@ watch(stockId, async () => {
   top: var(--sp-6);
   min-width: 0;
 }
-@media (max-width: 1100px) {
+/* 900 = utils/viewport.js 的 NARROW_MAX，三处同值之一（另两处见下） */
+@media (max-width: 900px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-side { position: static; }
 }
@@ -492,7 +493,8 @@ watch(stockId, async () => {
   z-index: 890;
   background: rgba(43, 38, 32, 0.35);
 }
-@media (max-width: 1100px) {
+/* 900 = utils/viewport.js 的 NARROW_MAX（面板 DOM 分支同一档），别单独改这里 */
+@media (max-width: 900px) {
   /* 侧栏变抽屉：只动 transform（合成器线程），不触发重排 */
   .detail-side {
     position: fixed;
